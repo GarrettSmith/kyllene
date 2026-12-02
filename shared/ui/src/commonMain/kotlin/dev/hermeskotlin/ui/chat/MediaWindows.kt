@@ -12,7 +12,7 @@ import androidx.compose.ui.geometry.Size
 import dev.hermeskotlin.core.media.MediaType
 
 /** Where a playing video shows: its message, the small window over the chat, or full screen. */
-internal enum class VideoMode { Inline, Popup, Full }
+internal enum class VideoMode { Inline, Detached, Popup, Full }
 
 /** The video the player shows, and where. */
 internal data class ShownVideo(val media: PlayableMedia, val mode: VideoMode)
@@ -24,7 +24,11 @@ internal data class ShownVideo(val media: PlayableMedia, val mode: VideoMode)
 internal fun ShownVideo?.afterPlay(key: String): ShownVideo? = this?.takeIf { it.media.key == key }
 
 /** The shown video moved to [mode]; nothing when none is shown, as there's nothing to move. */
-internal fun ShownVideo?.movedTo(mode: VideoMode): ShownVideo? = this?.copy(mode = mode)
+internal fun ShownVideo?.movedTo(mode: VideoMode): ShownVideo? = when {
+    mode == VideoMode.Inline && this?.mode != VideoMode.Detached -> this
+    mode == VideoMode.Detached && this?.mode != VideoMode.Inline -> this
+    else -> this?.copy(mode = mode)
+}
 
 /**
  * The bar over the composer shows the audio clip the player holds while its row in the chat is out of sight, so
@@ -87,6 +91,14 @@ internal class ClipRows {
 
     /** Null while the list is detached; row disposal alone is not a viewport change. */
     var visibleMessages: Set<String>? by mutableStateOf(null)
+
+    fun nextVideoMode(video: ShownVideo?): VideoMode? = when {
+        visibleMessages == null -> null
+        shouldFloat(video) -> VideoMode.Detached
+        // Detach at zero visible pixels, return at half a row: don't flap at the viewport edge.
+        video?.mode == VideoMode.Detached && inView(video.media.key) -> VideoMode.Inline
+        else -> null
+    }
 
     fun shouldFloat(video: ShownVideo?): Boolean =
         video?.mode == VideoMode.Inline && visibleMessages != null && fullyOutside(video.media.key)

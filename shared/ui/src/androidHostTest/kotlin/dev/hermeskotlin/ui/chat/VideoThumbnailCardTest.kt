@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -68,8 +69,9 @@ class VideoThumbnailCardTest {
                 assertEquals(VideoMode.Inline, mode)
                 assertEquals("reply|$source|first", media.key)
                 video.value = ShownVideo(media, mode)
-                state.value = PlaybackState(media.key, media, PlaybackPhase.Playing, videoAspect = 9f / 16f)
+                state.value = PlaybackState(media.key, media, PlaybackPhase.Playing, positionMs = 12_345, videoAspect = 9f / 16f)
             }
+            override fun pause() { state.value = state.value.copy(phase = PlaybackPhase.Paused) }
         }
         compose.setContent {
             HermesTheme(ColorScheme.Light) {
@@ -97,6 +99,123 @@ class VideoThumbnailCardTest {
         assertTrue("inline height $height", height <= 480f)
         assertEquals(9f / 16f, width / height, 0.01f)
         compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertExists()
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(4_000)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Pause ${media.name}", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription(media.name, useUnmergedTree = true).performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Pause ${media.name}", useUnmergedTree = true).performClick()
+        compose.mainClock.advanceTimeBy(4_000)
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Play ${media.name}", useUnmergedTree = true).assertCountEquals(2)
+        compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertExists()
+        compose.runOnIdle {
+            assertEquals(1, opens)
+            assertEquals(12_345L, state.value.positionMs)
+            assertEquals(PlaybackPhase.Paused, state.value.phase)
+        }
+    }
+
+    @Test
+    fun playingControlsStayReachableDuringTouchExplorationAndHoldingTheSurface() {
+        val manager = compose.activity.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        Shadows.shadowOf(manager).setTouchExplorationEnabled(true)
+        val media = PlayableMedia("controls", null, "Controls.mp4", MediaType.Video)
+        try {
+            compose.setContent {
+                HermesTheme(ColorScheme.Light) {
+                    Box(Modifier.width(320.dp).height(180.dp)) {
+                        VideoControls(Modifier.matchParentSize(), media.name, media,
+                            PlaybackState(media.key, media, PlaybackPhase.Playing), {}, {}, {})
+                    }
+                }
+            }
+            compose.mainClock.autoAdvance = false
+            compose.mainClock.advanceTimeBy(5_000)
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Pause ${media.name}", useUnmergedTree = true).assertExists()
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { Shadows.shadowOf(manager).setTouchExplorationEnabled(false) }
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            compose.mainClock.advanceTimeBy(4_000)
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Pause ${media.name}", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithContentDescription(media.name, useUnmergedTree = true).performTouchInput { down(center) }
+            compose.mainClock.advanceTimeBy(5_000)
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Pause ${media.name}", useUnmergedTree = true).assertExists()
+            compose.onNodeWithContentDescription(media.name, useUnmergedTree = true).performTouchInput { up() }
+        } finally {
+            Shadows.shadowOf(manager).setTouchExplorationEnabled(false)
+        }
+    }
+
+    @Test
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun switchingWhileResolutionSuspendsCannotBorrowThePreviousClipsPosition() {
+        val player = AndroidChatMediaPlayer.get(compose.activity)
+        var position = 0L
+        val starts = mutableListOf<Long>()
+        val exo = java.lang.reflect.Proxy.newProxyInstance(
+            androidx.media3.exoplayer.ExoPlayer::class.java.classLoader,
+            arrayOf(androidx.media3.exoplayer.ExoPlayer::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getCurrentPosition" -> position
+                "getDuration" -> androidx.media3.common.C.TIME_UNSET
+                "getPlaybackState" -> androidx.media3.common.Player.STATE_IDLE
+                "isPlaying", "getPlayWhenReady" -> false
+                "getVideoSize" -> androidx.media3.common.VideoSize.UNKNOWN
+                "setMediaSource" -> { position = args!![1] as Long; starts += position; null }
+                "seekTo" -> { position = args!!.last() as Long; null }
+                else -> null
+            }
+        } as androidx.media3.exoplayer.ExoPlayer
+        val first = PlayableMedia("first", null, "First.mp4", MediaType.Video, byteArrayOf(1))
+        val second = PlayableMedia("second", "/second.mp4", "Second.mp4", MediaType.Video)
+        val source = kotlinx.coroutines.CompletableDeferred<PlaySource>()
+        try {
+            compose.runOnIdle {
+                player.bindChat(Any())
+                org.robolectric.util.ReflectionHelpers.setField(player, "exoPlayer", exo)
+                player.openVideo(first, null, VideoMode.Inline)
+            }
+            compose.runOnIdle {
+                assertEquals(listOf(0L), starts)
+                player.seekTo(first.key, 30_000)
+                assertEquals(30_000L, player.state.value.positionMs)
+                player.openVideo(second, { source.await() }, VideoMode.Inline)
+                val listener = org.robolectric.util.ReflectionHelpers.getField<androidx.media3.common.Player.Listener>(player, "listener")
+                // Media3 stop retains the old source's position and may post onEvents during resolution.
+                listener.onEvents(exo, androidx.media3.common.Player.Events(androidx.media3.common.FlagSet.Builder().build()))
+                assertEquals(0L, player.state.value.positionMs)
+                player.pause()
+                source.complete(PlaySource.Bytes(byteArrayOf(1)))
+                player.resume()
+            }
+            compose.runOnIdle {
+                assertEquals(listOf(0L, 0L), starts)
+                player.closeVideo()
+                assertEquals(null, player.video.value)
+                org.robolectric.util.ReflectionHelpers.setField(player, "exoPlayer", exo)
+                player.openVideo(first, null, VideoMode.Inline)
+            }
+            compose.runOnIdle {
+                assertEquals(30_000L, starts.last())
+                val pending = kotlinx.coroutines.CompletableDeferred<PlaySource>()
+                player.openVideo(second, { pending.await() }, VideoMode.Inline)
+                player.pause()
+                player.closeVideo()
+                assertEquals(null, player.video.value)
+                assertEquals(null, player.state.value.key)
+            }
+        } finally {
+            compose.runOnIdle { player.bindChat(Any()) }
+        }
     }
 
     @Test

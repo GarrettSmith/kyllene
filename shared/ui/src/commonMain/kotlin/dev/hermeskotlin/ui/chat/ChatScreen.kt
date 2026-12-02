@@ -1164,9 +1164,10 @@ internal fun ChatView(
             val shownVideo by mediaPlayer.video.collectAsStateWithLifecycle()
             LaunchedEffect(mediaPlayer, clipRows) {
                 snapshotFlow {
-                    shownVideo?.takeIf(clipRows::shouldFloat)
-                }.collect { shown ->
-                    if (shown != null) mediaPlayer.showVideo(VideoMode.Popup)
+                    shownVideo?.let { shown -> clipRows.nextVideoMode(shown)?.let { shown to it } }
+                }.collect { change ->
+                    val (observed, mode) = change ?: return@collect
+                    if (mediaPlayer.video.value == observed) mediaPlayer.showVideo(mode)
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { paneHeight = it.height; paneWidth = it.width }) {

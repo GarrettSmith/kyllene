@@ -78,7 +78,7 @@ class MediaWindowsTest {
     }
 
     @Test
-    fun inlineVideoFloatsOnlyAfterScrollingFullyAwayAndNeverSwitchesBack() {
+    fun inlineVideoFloatsOnlyAfterLeavingTheReadableViewport() {
         val rows = ClipRows()
         val row = Any()
         val inline = ShownVideo(film, VideoMode.Inline)
@@ -105,6 +105,38 @@ class MediaWindowsTest {
         rows.viewport = null
         assertFalse(rows.shouldFloat(inline))
         assertFalse(ClipRows().shouldFloat(inline))
+    }
+
+    @Test
+    fun onlyAutoDetachedVideoReturnsAfterHalfItsRowIsReadable() {
+        val rows = ClipRows()
+        val row = Any()
+        rows.viewport = Rect(0f, 100f, 400f, 800f)
+        rows.visibleMessages = setOf("message")
+        val inline = ShownVideo(film, VideoMode.Inline)
+        val detached = inline.movedTo(VideoMode.Detached)
+        rows.report(row, film.key, "message", Rect(0f, 800f, 400f, 1000f))
+        assertEquals(VideoMode.Detached, rows.nextVideoMode(inline))
+        rows.report(row, film.key, "message", Rect(0f, 750f, 400f, 950f))
+        assertNull(rows.nextVideoMode(detached))
+        rows.report(row, film.key, "message", Rect(0f, 700f, 400f, 900f))
+        assertEquals(VideoMode.Inline, rows.nextVideoMode(detached))
+        assertNull(rows.nextVideoMode(inline.movedTo(VideoMode.Popup)))
+        assertNull(rows.nextVideoMode(inline.movedTo(VideoMode.Full)))
+        val explicit = ShownVideo(film, VideoMode.Popup)
+        val full = ShownVideo(film, VideoMode.Full)
+        assertEquals(explicit, explicit.movedTo(VideoMode.Inline)) // Ignore a stale automatic return after explicit intent.
+        assertEquals(full, full.movedTo(VideoMode.Detached))
+        rows.report(row, film.key, "message", Rect(0f, 799f, 400f, 999f))
+        assertNull(rows.nextVideoMode(inline)) // Returning inline doesn't detach again at the half-visible edge.
+        assertNull(rows.nextVideoMode(detached))
+        rows.visibleMessages = null
+        assertNull(rows.nextVideoMode(detached))
+        rows.forget(row)
+        rows.visibleMessages = setOf("other")
+        assertNull(rows.nextVideoMode(detached))
+        assertEquals(VideoMode.Detached, rows.nextVideoMode(inline))
+        assertNull(rows.nextVideoMode(null))
     }
 
     @Test

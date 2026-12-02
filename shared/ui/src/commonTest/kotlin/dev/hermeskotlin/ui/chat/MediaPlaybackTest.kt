@@ -80,6 +80,24 @@ class MediaPlaybackTest {
     }
 
     @Test
+    fun explicitReopenKeepsABoundedChatPositionButNotCompletion() {
+        val slot = PlayerSlot()
+        slot.rememberPosition(PlaybackState(key = "a", phase = PlaybackPhase.Paused, positionMs = 12_345))
+        slot.clear() // Close stops playback, but a later explicit reopen can resume.
+        assertEquals(12_345L, slot.savedPosition("a"))
+        assertEquals(PlayerSlot.Claim.Load, slot.claim("b"))
+        assertFalse(slot.holds("a"))
+        assertEquals(12_345L, slot.savedPosition("a"))
+        slot.rememberPosition(PlaybackState(key = "a", phase = PlaybackPhase.Ended, positionMs = 20_000))
+        assertEquals(0L, slot.savedPosition("a"))
+        for (i in 0..8) slot.rememberPosition(PlaybackState(key = "$i", phase = PlaybackPhase.Playing, positionMs = 100L + i))
+        assertEquals(0L, slot.savedPosition("0"))
+        assertEquals(108L, slot.savedPosition("8"))
+        slot.clearSavedPositions() // A different chat must not inherit saved positions.
+        assertEquals(0L, slot.savedPosition("8"))
+    }
+
+    @Test
     fun failuresAreSaidInTheFileViewersWords() {
         assertEquals(FileProblem.SignInAgain, playbackProblem(ApiResult.SessionExpired))
         assertEquals(FileProblem.Said(MediaApi.TOO_LARGE), playbackProblem(ApiResult.Failed(413, MediaApi.TOO_LARGE)))

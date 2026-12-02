@@ -8,6 +8,13 @@ import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -51,6 +58,23 @@ internal actual fun rememberChatMediaPlayer(): ChatMediaPlayer {
     return remember(context) { AndroidChatMediaPlayer.get(context) }
 }
 
+@Composable
+internal actual fun videoPlayIcon(playing: Boolean): ImageVector = ImageVector.vectorResource(
+    if (playing) androidx.media3.ui.R.drawable.exo_styled_controls_pause else androidx.media3.ui.R.drawable.exo_styled_controls_play,
+)
+
+@Composable
+internal actual fun rememberVideoTouchExploration(): Boolean {
+    val manager = LocalContext.current.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+    var enabled by remember(manager) { mutableStateOf(manager.isTouchExplorationEnabled) }
+    DisposableEffect(manager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { enabled = it }
+        manager.addTouchExplorationStateChangeListener(listener)
+        onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return enabled
+}
+
 /**
  * A rebuilt screen (a turn of the phone, a fold) gets a new view on the same player, so the video plays on. Full
  * screen is Media3's own view with its controls; the window over the chat is a bare [TextureView], as a
@@ -81,7 +105,7 @@ internal actual fun VideoSurface(player: ChatMediaPlayer, modifier: Modifier, co
     } else {
         AndroidView(
             factory = { context -> TextureView(context) },
-            update = { view -> android?.showOn(view, if (player.video.value?.mode == VideoMode.Inline) VideoMode.Inline else VideoMode.Popup) },
+            update = { view -> android?.showOn(view, player.video.value?.mode ?: VideoMode.Popup) },
             onRelease = { view -> android?.leave(view) },
             modifier = modifier,
         )
@@ -120,6 +144,7 @@ internal class AndroidChatMediaPlayer private constructor(
 
     /** The clip held and how to fetch it, so [resume] can load it again after a failure or a pause mid-load. */
     private var held: Pair<PlayableMedia, (suspend () -> PlaySource)?>? = null
+    private var loadedKey: String? = null
 
     /** The video views on screen (Media3's full-screen view, the window's texture); the newest draws the picture. */
     private val surfaces = SurfaceOwners<View>()
@@ -168,6 +193,7 @@ internal class AndroidChatMediaPlayer private constructor(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (loadedKey == null || loadedKey != slot.key) return
             _state.update { it.copy(phase = PlaybackPhase.Failed, failure = describe(error)) }
             stopTicking()
         }
@@ -176,7 +202,14 @@ internal class AndroidChatMediaPlayer private constructor(
     /** A screen's player that's playing pauses for this one, from the tap on, not once the clip has loaded. */
     private fun claimSpeaker() = NowPlaying.app.started(this, NowPlaying.Group.Chat, ::pause)
 
+    private fun savePosition() {
+        val state = _state.value
+        if (state.media?.type != MediaType.Video) return
+        slot.rememberPosition(if (loading?.isActive == true || loadedKey != state.key) state else state.copy(positionMs = exoPlayer?.currentPosition ?: state.positionMs))
+    }
+
     override fun play(media: PlayableMedia, resolve: (suspend () -> PlaySource)?) {
+        savePosition()
         held = media to resolve
         claimSpeaker()
         // One clip at a time: another one, audio or video, takes the video's place.
@@ -190,11 +223,14 @@ internal class AndroidChatMediaPlayer private constructor(
                 exo.play()
                 return
             }
-            // Failed before: a tap tries it again from the start.
+            // Failed before: a tap retries from the video's saved position.
         }
         loading?.cancel()
+        stopTicking()
+        loadedKey = null
         exoPlayer?.stop()
-        _state.value = PlaybackState(key = media.key, media = media, phase = PlaybackPhase.Loading, speed = _state.value.speed.takeIf { media.type == MediaType.Audio } ?: 1f)
+        val startPosition = slot.savedPosition(media.key)
+        _state.value = PlaybackState(key = media.key, media = media, phase = PlaybackPhase.Loading, positionMs = startPosition, speed = _state.value.speed.takeIf { media.type == MediaType.Audio } ?: 1f)
         loading = scope.launch {
             val source = when {
                 media.bytes != null -> PlaySource.Bytes(media.bytes)
@@ -224,7 +260,8 @@ internal class AndroidChatMediaPlayer private constructor(
             }
             fromWeb = source is PlaySource.Web
             val player = exoPlayer ?: build().also { exoPlayer = it }
-            player.setMediaSource(mediaSource)
+            loadedKey = media.key
+            player.setMediaSource(mediaSource, startPosition)
             player.setPlaybackSpeed(_state.value.speed)
             player.prepare()
             player.play()
@@ -238,7 +275,7 @@ internal class AndroidChatMediaPlayer private constructor(
             // and the window keep it), and playing it again loads it afresh.
             it.cancel()
             slot.clear()
-            _state.update { PlaybackState(key = it.key, media = it.media, phase = PlaybackPhase.Paused, speed = it.speed) }
+            _state.update { it.copy(phase = PlaybackPhase.Paused) }
         }
         exoPlayer?.pause()
     }
@@ -249,7 +286,7 @@ internal class AndroidChatMediaPlayer private constructor(
     }
 
     override fun seekTo(key: String, positionMs: Long) {
-        if (!slot.holds(key)) return
+        if (!slot.holds(key) || loadedKey != key) return
         exoPlayer?.seekTo(positionMs)
         _state.update { it.copy(positionMs = positionMs) }
     }
@@ -272,18 +309,19 @@ internal class AndroidChatMediaPlayer private constructor(
     }
 
     override fun closeVideo() {
-        val shown = _video.value ?: return
-        _video.value = null
-        if (slot.holds(shown.media.key)) stop()
+        if (_video.value == null) return
+        stop()
     }
 
     override fun stop() {
+        savePosition()
         NowPlaying.app.stopped(this)
         loading?.cancel()
         loading = null
         stopTicking()
         slot.clear()
         held = null
+        loadedKey = null
         _video.value = null
         // The views let go of it before it goes.
         val released = exoPlayer
@@ -299,6 +337,7 @@ internal class AndroidChatMediaPlayer private constructor(
         if (chat == token) return
         chat = token
         stop()
+        slot.clearSavedPositions()
     }
 
     /** [view] is on screen, for the video shown in [mode]. */
@@ -362,6 +401,7 @@ internal class AndroidChatMediaPlayer private constructor(
     private fun publish() {
         val exo = exoPlayer ?: return
         val key = slot.key ?: return
+        if (loadedKey != key) return
         if (_state.value.phase == PlaybackPhase.Failed && exo.playerError != null) return
         val phase = when {
             exo.isPlaying -> PlaybackPhase.Playing

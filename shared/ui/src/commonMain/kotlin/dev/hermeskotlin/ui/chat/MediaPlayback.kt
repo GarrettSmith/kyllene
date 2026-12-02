@@ -152,6 +152,14 @@ internal expect fun rememberChatMediaPlayer(): ChatMediaPlayer
 @Composable
 internal expect fun VideoSurface(player: ChatMediaPlayer, modifier: Modifier, controls: Boolean = true)
 
+/** The platform player's own play/pause glyph, shared by inline and floating controls. */
+@Composable
+internal expect fun videoPlayIcon(playing: Boolean): androidx.compose.ui.graphics.vector.ImageVector
+
+/** Keep controls reachable while Android touch exploration is active. */
+@Composable
+internal expect fun rememberVideoTouchExploration(): Boolean
+
 /** Speeds the audio row steps through. */
 internal val PLAYBACK_SPEEDS = listOf(1f, 1.5f, 2f)
 
@@ -202,6 +210,19 @@ internal class PlayerSlot {
         this.key = key
         return Claim.Load
     }
+
+    private val positions = linkedMapOf<String, Long>()
+
+    fun rememberPosition(state: PlaybackState) {
+        val key = state.key ?: return
+        positions.remove(key)
+        if (state.phase == PlaybackPhase.Ended || state.positionMs <= 0) return
+        if (positions.size >= 8) positions.remove(positions.keys.first())
+        positions[key] = state.positionMs
+    }
+
+    fun savedPosition(key: String): Long = positions.remove(key)?.also { positions[key] = it } ?: 0L
+    fun clearSavedPositions() = positions.clear()
 
     /** Whether a call about [key] (a seek, a speed) is about the clip held. */
     fun holds(key: String): Boolean = this.key == key

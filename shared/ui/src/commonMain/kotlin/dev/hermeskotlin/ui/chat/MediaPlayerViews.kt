@@ -55,10 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.composables.icons.lucide.CirclePlay
 import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.PictureInPicture2
 import com.composables.icons.lucide.Play
@@ -174,14 +172,14 @@ internal fun MediaCard(
                 Box(
                     Modifier.heightIn(max = 480.dp)
                         .aspectRatio(state.videoAspect ?: (thumbnail?.let { it.width.toFloat() / it.height } ?: (16f / 9f)))
-                        .clip(shape).background(Color.Black).semantics { contentDescription = media.name },
+                        .clip(shape).background(Color.Black),
                     contentAlignment = Alignment.Center,
                 ) {
                     VideoSurface(player, Modifier.fillMaxSize(), controls = false)
-                    Box(Modifier.matchParentSize().clickable(onClick = ::toggle))
-                    PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
-                    IconButton(Lucide.Maximize2, contentDescription = stringResource(Res.string.chat_media_full_screen),
-                        onClick = { player.showVideo(VideoMode.Full) }, modifier = Modifier.align(Alignment.TopEnd))
+                    VideoControls(
+                        modifier = Modifier.matchParentSize(), description = media.name, media = media, state = state,
+                        onToggle = ::toggle, onExpand = { player.showVideo(VideoMode.Full) }, onClose = player::closeVideo,
+                    )
                 }
             }
         } else if (thumbnail != null) {
@@ -250,9 +248,9 @@ private fun PlayButton(media: PlayableMedia, state: PlaybackState, enabled: Bool
     val playing = state.phase == PlaybackPhase.Playing
     val loading = state.phase == PlaybackPhase.Loading
     val icon = when {
+        media.type == MediaType.Video -> videoPlayIcon(playing)
         playing -> Lucide.Pause
         state.phase == PlaybackPhase.Failed -> Lucide.RotateCcw
-        media.type == MediaType.Video -> Lucide.CirclePlay
         else -> Lucide.Play
     }
     val description = stringResource(
@@ -273,7 +271,7 @@ private fun PlayButton(media: PlayableMedia, state: PlaybackState, enabled: Bool
             if (loading) {
                 Spinner(Modifier.size(18.dp).semantics { contentDescription = description }, color = Theme[colors][onAccent])
             } else {
-                UnstyledIcon(icon, contentDescription = description, tint = if (enabled) Theme[colors][onAccent] else Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
+                UnstyledIcon(icon, contentDescription = description, tint = if (enabled) Theme[colors][onAccent] else Theme[colors][textTertiary], modifier = Modifier.size(if (media.type == MediaType.Video) 40.dp else 18.dp))
             }
         }
     }

@@ -10,7 +10,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +30,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -153,7 +156,7 @@ private val POPUP_MAX_WIDTH = 360.dp
 private val POPUP_MARGIN = 12.dp
 
 /** How long the window's buttons stay after a tap while the video plays. */
-private const val POPUP_CONTROLS_MS = 3_000L
+private const val VIDEO_CONTROLS_MS = 3_000L
 
 /**
  * The video the player holds, in a small window over the chat that the user can read and type under. It can be
@@ -167,7 +170,7 @@ internal fun VideoPopup(player: ChatMediaPlayer, bottomInset: Dp, starting: () -
     if (shown.mode == VideoMode.Inline) return
     val media = shown.media
     val state = player.state.collectAsStateWithLifecycle().value.of(media.key)
-    if (shown.mode == VideoMode.Popup) KeepScreenOn(state.phase == PlaybackPhase.Playing)
+    if (shown.mode != VideoMode.Full) KeepScreenOn(state.phase == PlaybackPhase.Playing)
     var corner by rememberSaveable { mutableStateOf(PopupCorner.BottomEnd) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -181,16 +184,8 @@ internal fun VideoPopup(player: ChatMediaPlayer, bottomInset: Dp, starting: () -
         val scope = rememberCoroutineScope()
         // The corner's place moves with the keyboard and the composer; the window follows unless held.
         LaunchedEffect(target) { if (!dragging) position.animateTo(target) }
-        var controls by remember { mutableStateOf(false) }
         val inWindow = stringResource(Res.string.chat_media_video_in_window, media.name)
-        val toggleControls = stringResource(if (controls) Res.string.chat_media_hide_controls else Res.string.chat_media_show_controls)
         val waitForVoice = stringResource(Res.string.chat_media_wait_for_voice)
-        LaunchedEffect(controls, state.phase) {
-            if (controls && state.phase == PlaybackPhase.Playing) {
-                delay(POPUP_CONTROLS_MS)
-                controls = false
-            }
-        }
         // Read by the gestures as they are now: the keyboard opening mid-drag mustn't restart (and strand) the drag.
         val bounds by rememberUpdatedState(area)
         val size by rememberUpdatedState(window)
@@ -205,42 +200,32 @@ internal fun VideoPopup(player: ChatMediaPlayer, bottomInset: Dp, starting: () -
         ) {
             val aspect = state.videoAspect
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (shown.mode == VideoMode.Popup) VideoSurface(player, if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(), controls = false)
+                if (shown.mode != VideoMode.Full) VideoSurface(player, if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(), controls = false)
             }
-            // Over the picture, so the video's own view never takes the touches.
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .pointerInput(Unit) { detectTapGestures { controls = !controls } }
-                    .pointerInput(Unit) {
-                        fun settle() {
-                            dragging = false
-                            scope.launch { position.animateTo(cornerOffset(corner, bounds, size, margin)) }
-                        }
-                        detectDragGestures(
-                            onDragStart = { dragging = true },
-                            onDragEnd = {
-                                corner = nearestCorner(position.value, bounds, size)
-                                settle()
-                            },
-                            onDragCancel = ::settle,
-                            onDrag = { change, amount ->
-                                change.consume()
-                                val next = position.value + amount
-                                val x = next.x.coerceIn(bounds.left, (bounds.right - size.width).coerceAtLeast(bounds.left))
-                                val y = next.y.coerceIn(bounds.top, (bounds.bottom - size.height).coerceAtLeast(bounds.top))
-                                scope.launch { position.snapTo(Offset(x, y)) }
-                            },
-                        )
-                    }
-                    .semantics {
-                        contentDescription = inWindow
-                        onClick(label = toggleControls) {
-                            controls = !controls
-                            true
-                        }
+            val drag = Modifier.pointerInput(Unit) {
+                fun settle() {
+                    dragging = false
+                    scope.launch { position.animateTo(cornerOffset(corner, bounds, size, margin)) }
+                }
+                detectDragGestures(
+                    onDragStart = {
+                        dragging = true
+                        player.showVideo(VideoMode.Popup)
                     },
-            )
+                    onDragEnd = {
+                        corner = nearestCorner(position.value, bounds, size)
+                        settle()
+                    },
+                    onDragCancel = ::settle,
+                    onDrag = { change, amount ->
+                        change.consume()
+                        val next = position.value + amount
+                        val x = next.x.coerceIn(bounds.left, (bounds.right - size.width).coerceAtLeast(bounds.left))
+                        val y = next.y.coerceIn(bounds.top, (bounds.bottom - size.height).coerceAtLeast(bounds.top))
+                        scope.launch { position.snapTo(Offset(x, y)) }
+                    },
+                )
+            }
             when (state.phase) {
                 PlaybackPhase.Failed -> Text(
                     state.failure?.text() ?: stringResource(Res.string.chat_media_video_failed),
@@ -253,10 +238,9 @@ internal fun VideoPopup(player: ChatMediaPlayer, bottomInset: Dp, starting: () -
                 PlaybackPhase.Loading -> Spinner(Modifier.align(Alignment.Center).size(24.dp), color = Color.White)
                 else -> Unit
             }
-            // After a tap (a screen reader's double tap too), or while it isn't playing (paused when Kyllene was left).
-            val visible = controls || state.phase !in setOf(PlaybackPhase.Playing, PlaybackPhase.Loading)
-            PopupControls(
-                visible = visible,
+            VideoControls(
+                modifier = Modifier.matchParentSize().then(drag),
+                description = inWindow,
                 media = media,
                 state = state,
                 onToggle = {
@@ -274,34 +258,68 @@ internal fun VideoPopup(player: ChatMediaPlayer, bottomInset: Dp, starting: () -
 }
 
 @Composable
-private fun PopupControls(
-    visible: Boolean,
+internal fun VideoControls(
+    modifier: Modifier = Modifier,
+    description: String,
     media: PlayableMedia,
     state: PlaybackState,
     onToggle: () -> Unit,
     onExpand: () -> Unit,
     onClose: () -> Unit,
 ) {
-    AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f))) {
-            IconButton(Lucide.Maximize2, contentDescription = stringResource(Res.string.chat_media_full_screen), onClick = onExpand, tint = Color.White, modifier = Modifier.align(Alignment.TopStart))
-            IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_media_close_named, media.name), onClick = onClose, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd))
-            if (state.phase != PlaybackPhase.Loading) {
-                val (icon, words) = when (state.phase) {
-                    PlaybackPhase.Playing -> Lucide.Pause to Res.string.chat_media_pause_named
-                    PlaybackPhase.Ended -> Lucide.RotateCcw to Res.string.chat_media_replay_named
-                    PlaybackPhase.Failed -> Lucide.RotateCcw to Res.string.chat_media_retry_named
-                    else -> Lucide.Play to Res.string.chat_media_play_named
+    var controls by remember(media.key) { mutableStateOf(true) }
+    var interaction by remember(media.key) { mutableIntStateOf(0) }
+    var pressed by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val exploring = rememberVideoTouchExploration()
+    val accessibility = LocalAccessibilityManager.current
+    val timeout = accessibility?.calculateRecommendedTimeoutMillis(VIDEO_CONTROLS_MS, containsIcons = true, containsControls = true) ?: VIDEO_CONTROLS_MS
+    fun reveal() { controls = true; interaction++ }
+    LaunchedEffect(interaction, state.phase, pressed, focused, exploring, timeout) {
+        if (state.phase == PlaybackPhase.Playing && !pressed && !focused && !exploring) {
+            delay(timeout)
+            controls = false
+        }
+    }
+    val showControls = stringResource(Res.string.chat_media_show_controls)
+    val visible = controls || state.phase !in setOf(PlaybackPhase.Playing, PlaybackPhase.Loading) || pressed || focused || exploring
+    Box(modifier
+        .onFocusChanged { focused = it.hasFocus }.focusGroup()
+        .pointerInput(media.key) {
+            try {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        pressed = event.changes.any { it.pressed }
+                        if (pressed) reveal()
+                    }
                 }
-                val description = stringResource(words, media.name)
-                IconButton(
-                    icon,
-                    contentDescription = description,
-                    onClick = onToggle,
-                    tint = Color.White,
-                    containerColor = Color.Black.copy(alpha = 0.45f),
-                    modifier = Modifier.align(Alignment.Center).clip(CircleShape),
-                )
+            } finally { pressed = false }
+        }
+        .clickable(onClickLabel = showControls) { reveal() }
+        .semantics { contentDescription = description },
+    ) {
+        AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f))) {
+                IconButton(Lucide.Maximize2, contentDescription = stringResource(Res.string.chat_media_full_screen), onClick = onExpand, tint = Color.White, modifier = Modifier.align(Alignment.TopStart))
+                IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_media_close_named, media.name), onClick = onClose, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd))
+                if (state.phase != PlaybackPhase.Loading) {
+                    val words = when (state.phase) {
+                        PlaybackPhase.Playing -> Res.string.chat_media_pause_named
+                        PlaybackPhase.Ended -> Res.string.chat_media_replay_named
+                        PlaybackPhase.Failed -> Res.string.chat_media_retry_named
+                        else -> Res.string.chat_media_play_named
+                    }
+                    val description = stringResource(words, media.name)
+                    IconButton(
+                        videoPlayIcon(state.phase == PlaybackPhase.Playing),
+                        contentDescription = description,
+                        onClick = onToggle,
+                        tint = Color.White,
+                        iconSize = 40.dp,
+                        modifier = Modifier.align(Alignment.Center).clip(CircleShape),
+                    )
+                }
             }
         }
     }
