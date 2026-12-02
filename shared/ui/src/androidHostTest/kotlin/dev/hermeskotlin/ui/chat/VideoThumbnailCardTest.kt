@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.media.MediaType
 import dev.hermeskotlin.core.media.PlaySource
@@ -72,6 +73,7 @@ class VideoThumbnailCardTest {
                 state.value = PlaybackState(media.key, media, PlaybackPhase.Playing, positionMs = 12_345, videoAspect = 9f / 16f)
             }
             override fun pause() { state.value = state.value.copy(phase = PlaybackPhase.Paused) }
+            override fun showVideo(mode: VideoMode) { video.value = video.value.movedTo(mode) }
         }
         compose.setContent {
             HermesTheme(ColorScheme.Light) {
@@ -98,7 +100,7 @@ class VideoThumbnailCardTest {
         val height = (bounds.bottom - bounds.top).value
         assertTrue("inline height $height", height <= 480f)
         assertEquals(9f / 16f, width / height, 0.01f)
-        compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertDoesNotExist()
         compose.mainClock.autoAdvance = false
         compose.mainClock.advanceTimeBy(4_000)
         compose.waitForIdle()
@@ -106,7 +108,14 @@ class VideoThumbnailCardTest {
         compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithContentDescription(media.name, useUnmergedTree = true).performTouchInput { click() }
         compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertExists()
+        val full = compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true)
+        val popup = compose.onNodeWithContentDescription("Play in a window", useUnmergedTree = true)
+        full.assertExists()
+        popup.assertExists()
+        compose.onNodeWithContentDescription("Close ${media.name}", useUnmergedTree = true).assertDoesNotExist()
+        assertTrue(full.getUnclippedBoundsInRoot().left < bounds.left + (bounds.right - bounds.left) / 2)
+        assertTrue(popup.getUnclippedBoundsInRoot().left > bounds.left + (bounds.right - bounds.left) / 2)
+        compose.runOnIdle { assertEquals(1, opens); assertEquals(PlaybackPhase.Playing, state.value.phase) }
         compose.onNodeWithContentDescription("Pause ${media.name}", useUnmergedTree = true).performClick()
         compose.mainClock.advanceTimeBy(4_000)
         compose.waitForIdle()
@@ -117,6 +126,46 @@ class VideoThumbnailCardTest {
             assertEquals(12_345L, state.value.positionMs)
             assertEquals(PlaybackPhase.Paused, state.value.phase)
         }
+        compose.onAllNodesWithContentDescription("Play ${media.name}", useUnmergedTree = true)[0].performClick()
+        compose.mainClock.advanceTimeBy(64) // Allow flow collection + rendering, still below the 300ms fade and 3s timeout.
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Pause ${media.name}", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription(media.name, useUnmergedTree = true).performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithContentDescription("Play in a window", useUnmergedTree = true).performClick()
+        compose.runOnIdle {
+            assertEquals(2, opens)
+            assertEquals(VideoMode.Popup, video.value?.mode)
+            assertEquals(12_345L, state.value.positionMs)
+        }
+    }
+
+    @Test
+    fun loadingStaysInTheHiddenPlaySlotAndNeverOffersPlay() {
+        val media = PlayableMedia("loading", null, "Loading.mp4", MediaType.Video)
+        val state = kotlinx.coroutines.flow.MutableStateFlow(PlaybackState(media.key, media, PlaybackPhase.Loading))
+        compose.setContent {
+            HermesTheme(ColorScheme.Light) {
+                val current = state.collectAsStateWithLifecycle().value
+                Box(Modifier.width(320.dp).height(180.dp)) {
+                    VideoControls(Modifier.matchParentSize(), media.name, media, current, {}, {}, {}, onPopOut = {})
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertDoesNotExist()
+        val spinner = compose.onNodeWithContentDescription("Loading…", useUnmergedTree = true)
+        spinner.assertExists()
+        val slot = spinner.getUnclippedBoundsInRoot()
+        val surface = compose.onNodeWithContentDescription(media.name, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals((surface.left + surface.right).value / 2, (slot.left + slot.right).value / 2, 0.1f)
+        assertEquals((surface.top + surface.bottom).value / 2, (slot.top + slot.bottom).value / 2, 0.1f)
+        compose.onNodeWithContentDescription("Play ${media.name}", useUnmergedTree = true).assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(phase = PlaybackPhase.Playing, durationMs = 100_000) }
+        spinner.assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(phase = PlaybackPhase.Loading, positionMs = 12_345) }
+        spinner.assertExists() // Buffering with a known duration is still loading.
+        compose.onNodeWithContentDescription("Play ${media.name}", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -129,7 +178,7 @@ class VideoThumbnailCardTest {
                 HermesTheme(ColorScheme.Light) {
                     Box(Modifier.width(320.dp).height(180.dp)) {
                         VideoControls(Modifier.matchParentSize(), media.name, media,
-                            PlaybackState(media.key, media, PlaybackPhase.Playing), {}, {}, {})
+                            PlaybackState(media.key, media, PlaybackPhase.Playing), {}, {}, {}, onPopOut = {})
                     }
                 }
             }

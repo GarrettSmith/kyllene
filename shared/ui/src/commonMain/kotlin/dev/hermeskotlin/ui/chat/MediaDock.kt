@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.expandVertically
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize2
+import com.composables.icons.lucide.PictureInPicture2
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.RotateCcw
@@ -235,7 +237,6 @@ internal fun VideoPopup(player: ChatMediaPlayer, bottomInset: Dp, starting: () -
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
                 )
-                PlaybackPhase.Loading -> Spinner(Modifier.align(Alignment.Center).size(24.dp), color = Color.White)
                 else -> Unit
             }
             VideoControls(
@@ -266,15 +267,17 @@ internal fun VideoControls(
     onToggle: () -> Unit,
     onExpand: () -> Unit,
     onClose: () -> Unit,
+    onPopOut: (() -> Unit)? = null,
 ) {
-    var controls by remember(media.key) { mutableStateOf(true) }
+    var controls by remember(media.key) { mutableStateOf(onPopOut == null) }
+    var immediateHide by remember(media.key) { mutableStateOf(onPopOut != null) }
     var interaction by remember(media.key) { mutableIntStateOf(0) }
     var pressed by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val exploring = rememberVideoTouchExploration()
     val accessibility = LocalAccessibilityManager.current
     val timeout = accessibility?.calculateRecommendedTimeoutMillis(VIDEO_CONTROLS_MS, containsIcons = true, containsControls = true) ?: VIDEO_CONTROLS_MS
-    fun reveal() { controls = true; interaction++ }
+    fun reveal() { controls = true; immediateHide = false; interaction++ }
     LaunchedEffect(interaction, state.phase, pressed, focused, exploring, timeout) {
         if (state.phase == PlaybackPhase.Playing && !pressed && !focused && !exploring) {
             delay(timeout)
@@ -299,10 +302,21 @@ internal fun VideoControls(
         .clickable(onClickLabel = showControls) { reveal() }
         .semantics { contentDescription = description },
     ) {
-        AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
+        // Buffering owns the same center slot even when the chrome is hidden.
+        if (state.phase == PlaybackPhase.Loading) {
+            val loading = stringResource(Res.string.chat_media_loading)
+            Box(Modifier.align(Alignment.Center).size(48.dp), contentAlignment = Alignment.Center) {
+                Spinner(Modifier.size(24.dp).semantics { contentDescription = loading }, color = Color.White)
+            }
+        }
+        AnimatedVisibility(visible = visible, enter = fadeIn(), exit = if (immediateHide) ExitTransition.None else fadeOut()) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f))) {
                 IconButton(Lucide.Maximize2, contentDescription = stringResource(Res.string.chat_media_full_screen), onClick = onExpand, tint = Color.White, modifier = Modifier.align(Alignment.TopStart))
-                IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_media_close_named, media.name), onClick = onClose, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd))
+                if (onPopOut != null) {
+                    IconButton(Lucide.PictureInPicture2, contentDescription = stringResource(Res.string.chat_media_play_in_window), onClick = onPopOut, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd))
+                } else {
+                    IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_media_close_named, media.name), onClick = onClose, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd))
+                }
                 if (state.phase != PlaybackPhase.Loading) {
                     val words = when (state.phase) {
                         PlaybackPhase.Playing -> Res.string.chat_media_pause_named
@@ -314,7 +328,13 @@ internal fun VideoControls(
                     IconButton(
                         videoPlayIcon(state.phase == PlaybackPhase.Playing),
                         contentDescription = description,
-                        onClick = onToggle,
+                        onClick = {
+                            if (onPopOut != null && state.phase != PlaybackPhase.Playing) {
+                                controls = false
+                                immediateHide = true
+                            }
+                            onToggle()
+                        },
                         tint = Color.White,
                         iconSize = 40.dp,
                         modifier = Modifier.align(Alignment.Center).clip(CircleShape),

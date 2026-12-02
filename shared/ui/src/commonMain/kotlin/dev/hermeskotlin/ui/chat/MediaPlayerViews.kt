@@ -179,6 +179,7 @@ internal fun MediaCard(
                     VideoControls(
                         modifier = Modifier.matchParentSize(), description = media.name, media = media, state = state,
                         onToggle = ::toggle, onExpand = { player.showVideo(VideoMode.Full) }, onClose = player::closeVideo,
+                        onPopOut = { player.showVideo(VideoMode.Popup) },
                     )
                 }
             }
