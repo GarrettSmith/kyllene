@@ -1161,6 +1161,14 @@ internal fun ChatView(
             val clipRows = remember { ClipRows() }
             val videoThumbnails = remember(conversationKey, actions) { VideoThumbnailCache() }
             val mediaPlayer = rememberChatMediaPlayer()
+            val shownVideo by mediaPlayer.video.collectAsStateWithLifecycle()
+            LaunchedEffect(mediaPlayer, clipRows) {
+                snapshotFlow {
+                    shownVideo?.takeIf(clipRows::shouldFloat)
+                }.collect { shown ->
+                    if (shown != null) mediaPlayer.showVideo(VideoMode.Popup)
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { paneHeight = it.height; paneWidth = it.width }) {
                 Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
                     if (wallpaper != null) {
@@ -2161,6 +2169,14 @@ private fun Messages(
             fold.list = null
             fold.onNavigate = {}
             fold.heldOpen = false
+        }
+    }
+    LaunchedEffect(listState, clipRows) {
+        try {
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet() }
+                .collect { clipRows.visibleMessages = it.takeIf { keys -> keys.isNotEmpty() } }
+        } finally {
+            clipRows.visibleMessages = null
         }
     }
     LaunchedEffect(fold) { snapshotFlow { pinned }.collect { fold.following = it } }

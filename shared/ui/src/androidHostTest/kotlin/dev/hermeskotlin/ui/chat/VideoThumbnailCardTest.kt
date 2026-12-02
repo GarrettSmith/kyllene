@@ -48,6 +48,58 @@ class VideoThumbnailCardTest {
     }).around(compose)
 
     @Test
+    fun androidChatTapStartsInlineAndPortraitSurfaceKeepsItsAspect() {
+        val media = PlayableMedia("inline", null, "Inline.mp4", MediaType.Video, byteArrayOf(1))
+        val source = "/tmp/inline.mp4"
+        val cache = VideoThumbnailCache().apply {
+            this["reply|$source|first"] = null
+            this["reply|$source|second"] = null
+        }
+        val video = kotlinx.coroutines.flow.MutableStateFlow<ShownVideo?>(null)
+        val state = kotlinx.coroutines.flow.MutableStateFlow(PlaybackState())
+        var opens = 0
+        val player = object : ChatMediaPlayer by NoMediaPlayer {
+            override val available = true
+            override val inlineVideo = true
+            override val video = video
+            override val state = state
+            override fun openVideo(media: PlayableMedia, resolve: (suspend () -> PlaySource)?, mode: VideoMode) {
+                opens++
+                assertEquals(VideoMode.Inline, mode)
+                assertEquals("reply|$source|first", media.key)
+                video.value = ShownVideo(media, mode)
+                state.value = PlaybackState(media.key, media, PlaybackPhase.Playing, videoAspect = 9f / 16f)
+            }
+        }
+        compose.setContent {
+            HermesTheme(ColorScheme.Light) {
+                CompositionLocalProvider(LocalVideoThumbnails provides cache, LocalChatMediaPlayer provides player,
+                    LocalClipRows provides androidx.compose.runtime.remember { ClipRows() },
+                    LocalMediaSources provides { PlaySource.Bytes(byteArrayOf(1)) }) {
+                    androidx.compose.foundation.layout.Column(Modifier.width(360.dp)) {
+                        listOf("first", "second").forEach { message ->
+                            CompositionLocalProvider(LocalMessageKey provides message) {
+                                ReplyMediaList(listOf(dev.hermeskotlin.core.chat.ReplyMedia(source, media.name, isImage = false)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.runOnIdle { assertEquals(0, opens) }
+        compose.onAllNodesWithContentDescription("Play ${media.name}", useUnmergedTree = true)[0].performClick()
+        compose.runOnIdle { assertEquals(1, opens) }
+        compose.onAllNodesWithContentDescription(media.name, useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithContentDescription("Play ${media.name}", useUnmergedTree = true).assertExists()
+        val bounds = compose.onNodeWithContentDescription(media.name, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val width = (bounds.right - bounds.left).value
+        val height = (bounds.bottom - bounds.top).value
+        assertTrue("inline height $height", height <= 480f)
+        assertEquals(9f / 16f, width / height, 0.01f)
+        compose.onNodeWithContentDescription("Full screen", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
     fun portraitPreviewIsBoundedAndTappingStillOpensTheExistingPopupPlayer() {
         val media = PlayableMedia("portrait", null, "Portrait video.mp4", MediaType.Video, byteArrayOf(1))
         val cache = VideoThumbnailCache()

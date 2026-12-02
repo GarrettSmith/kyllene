@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.CirclePlay
 import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.PictureInPicture2
 import com.composables.icons.lucide.Play
@@ -96,7 +97,7 @@ import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * A clip in a message: audio as a compact player row, video as a card that plays it in a window over the chat
+ * A clip in a message: audio as a compact player row, video inline on Android or in a window over the chat
  * (from where it goes full screen). Save and Share
  * stay on it, fetched the way the file card fetches them; [save] is null where there's nothing to fetch.
  */
@@ -110,6 +111,7 @@ internal fun MediaCard(
     val player = LocalChatMediaPlayer.current
     val sources = LocalMediaSources.current
     val starting = LocalMediaStarting.current
+    val rows = LocalClipRows.current
     val state = player.state.collectAsStateWithLifecycle().value.of(media.key)
     val shown = player.video.collectAsStateWithLifecycle().value?.takeIf { it.media.key == media.key }
     val resolve: (suspend () -> PlaySource)? = media.source?.let { source -> sources?.let { find -> suspend { find(source) } } }
@@ -141,14 +143,13 @@ internal fun MediaCard(
             !canPlay -> Unit
             state.phase == PlaybackPhase.Playing || state.phase == PlaybackPhase.Loading -> player.pause()
             !starting() -> notify(waitForVoice)
-            // Where it shows already (full screen is over the card, so that's the window), else in a window.
-            media.type == MediaType.Video -> player.openVideo(media, resolve, shown?.mode ?: VideoMode.Popup)
+            // A tap starts inline in an Android chat; an already floating video stays in its window.
+            media.type == MediaType.Video -> player.openVideo(media, resolve, shown?.mode ?: if (player.inlineVideo && rows != null) VideoMode.Inline else VideoMode.Popup)
             else -> player.play(media, resolve)
         }
     }
 
-    // An audio row says where it is, so the bar over the composer stands in for it only once it's scrolled away.
-    val rows = LocalClipRows.current.takeIf { media.type == MediaType.Audio }
+    // The dock stands in for audio and video only once their row has left the readable viewport.
     val message = LocalMessageKey.current
     val row = remember { Any() }
     if (rows != null) DisposableEffect(rows, row) { onDispose { rows.forget(row) } }
@@ -167,7 +168,23 @@ internal fun MediaCard(
             .background(Theme[colors][surface])
             .padding(start = 6.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
     ) {
-        if (thumbnail != null) {
+        if (shown?.mode == VideoMode.Inline) {
+            KeepScreenOn(state.phase == PlaybackPhase.Playing)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.heightIn(max = 480.dp)
+                        .aspectRatio(state.videoAspect ?: (thumbnail?.let { it.width.toFloat() / it.height } ?: (16f / 9f)))
+                        .clip(shape).background(Color.Black).semantics { contentDescription = media.name },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    VideoSurface(player, Modifier.fillMaxSize(), controls = false)
+                    Box(Modifier.matchParentSize().clickable(onClick = ::toggle))
+                    PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
+                    IconButton(Lucide.Maximize2, contentDescription = stringResource(Res.string.chat_media_full_screen),
+                        onClick = { player.showVideo(VideoMode.Full) }, modifier = Modifier.align(Alignment.TopEnd))
+                }
+            }
+        } else if (thumbnail != null) {
             Box(Modifier.fillMaxWidth().clip(shape).clickable(enabled = canPlay, onClick = ::toggle), contentAlignment = Alignment.Center) {
                 Image(
                     bitmap = thumbnail, contentDescription = media.name, contentScale = ContentScale.Fit,
@@ -177,7 +194,7 @@ internal fun MediaCard(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (thumbnail == null) PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
+            if (thumbnail == null && shown?.mode != VideoMode.Inline) PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(media.name, style = Theme[typography][label], color = Theme[colors][textColor], maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (media.type == MediaType.Audio && state.key != null && state.phase != PlaybackPhase.Failed) {
@@ -220,7 +237,7 @@ private fun statusLine(media: PlayableMedia, state: PlaybackState, canPlay: Bool
         state.phase == PlaybackPhase.Failed -> failed ?: stringResource(Res.string.chat_media_cant_play)
         state.key == null -> idle
         state.phase == PlaybackPhase.Loading && state.durationMs == null -> stringResource(Res.string.chat_media_loading)
-        media.type == MediaType.Video -> {
+        media.type == MediaType.Video && mode != VideoMode.Inline -> {
             val where = stringResource(if (mode == VideoMode.Full) Res.string.chat_media_full_screen else Res.string.chat_media_in_a_window)
             "$where · ${playTimeLabel(state.positionMs, state.durationMs)}"
         }

@@ -11,8 +11,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import dev.hermeskotlin.core.media.MediaType
 
-/** Where a playing video shows: the small window over the chat, or full screen. */
-internal enum class VideoMode { Popup, Full }
+/** Where a playing video shows: its message, the small window over the chat, or full screen. */
+internal enum class VideoMode { Inline, Popup, Full }
 
 /** The video the player shows, and where. */
 internal data class ShownVideo(val media: PlayableMedia, val mode: VideoMode)
@@ -84,6 +84,19 @@ internal class ClipRows {
 
     /** The part of the window the messages can be read in: the list, less what floats over its bottom. */
     var viewport: Rect? by mutableStateOf(null)
+
+    /** Null while the list is detached; row disposal alone is not a viewport change. */
+    var visibleMessages: Set<String>? by mutableStateOf(null)
+
+    fun shouldFloat(video: ShownVideo?): Boolean =
+        video?.mode == VideoMode.Inline && visibleMessages != null && fullyOutside(video.media.key)
+
+    private fun fullyOutside(clip: String): Boolean {
+        val area = viewport ?: return false
+        val bounds = boundsOf(clip) ?: return messageOf(clip)?.let { it !in visibleMessages.orEmpty() } == true
+        return bounds.bottom <= area.top || bounds.top >= area.bottom ||
+            bounds.right <= area.left || bounds.left >= area.right
+    }
 
     /** A clip whose message to bring into view; the list takes it and clears it. */
     var goTo: String? by mutableStateOf(null)

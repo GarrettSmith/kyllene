@@ -78,6 +78,36 @@ class MediaWindowsTest {
     }
 
     @Test
+    fun inlineVideoFloatsOnlyAfterScrollingFullyAwayAndNeverSwitchesBack() {
+        val rows = ClipRows()
+        val row = Any()
+        val inline = ShownVideo(film, VideoMode.Inline)
+        rows.viewport = Rect(0f, 100f, 400f, 800f)
+        rows.report(row, film.key, "message", Rect(0f, 50f, 400f, 150f))
+        rows.visibleMessages = setOf("message")
+        assertFalse(rows.shouldFloat(inline)) // Even one pixel readable keeps the picture inline.
+        rows.report(row, film.key, "message", Rect(0f, 1f, 400f, 101f))
+        assertFalse(rows.shouldFloat(inline))
+        rows.report(row, film.key, "message", Rect(0f, 0f, 400f, 100f))
+        assertTrue(rows.shouldFloat(inline))
+        assertFalse(rows.shouldFloat(null)) // No autoplay.
+        assertFalse(rows.shouldFloat(inline.movedTo(VideoMode.Full)))
+        assertFalse(rows.shouldFloat(inline.movedTo(VideoMode.Popup)))
+        rows.forget(row)
+        assertFalse(rows.shouldFloat(inline)) // Detaching a row in a visible message isn't a scroll.
+        rows.visibleMessages = setOf("other-message")
+        assertTrue(rows.shouldFloat(inline)) // An instantaneous list jump also hands off.
+        rows.visibleMessages = null // Detach, rotation and backgrounding aren't viewport requests.
+        assertFalse(rows.shouldFloat(inline))
+        rows.report(row, film.key, "message", Rect(0f, 200f, 400f, 300f))
+        rows.visibleMessages = setOf("message")
+        assertFalse(rows.shouldFloat(inline.movedTo(VideoMode.Popup)))
+        rows.viewport = null
+        assertFalse(rows.shouldFloat(inline))
+        assertFalse(ClipRows().shouldFloat(inline))
+    }
+
+    @Test
     fun theWindowSitsInEachCornerInsideTheMargin() {
         val area = Rect(0f, 0f, 1000f, 2000f)
         val window = Size(450f, 253f)

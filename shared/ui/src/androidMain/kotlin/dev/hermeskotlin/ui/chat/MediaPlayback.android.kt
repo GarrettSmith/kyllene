@@ -81,7 +81,7 @@ internal actual fun VideoSurface(player: ChatMediaPlayer, modifier: Modifier, co
     } else {
         AndroidView(
             factory = { context -> TextureView(context) },
-            update = { view -> android?.showOn(view, VideoMode.Popup) },
+            update = { view -> android?.showOn(view, if (player.video.value?.mode == VideoMode.Inline) VideoMode.Inline else VideoMode.Popup) },
             onRelease = { view -> android?.leave(view) },
             modifier = modifier,
         )
@@ -104,6 +104,7 @@ internal class AndroidChatMediaPlayer private constructor(
 ) : ChatMediaPlayer {
 
     override val available = true
+    override val inlineVideo = true
 
     private val _state = MutableStateFlow(PlaybackState())
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()

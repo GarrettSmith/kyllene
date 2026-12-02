@@ -53,6 +53,8 @@ internal data class PlaybackState(
 internal interface ChatMediaPlayer {
     val available: Boolean
 
+    val inlineVideo: Boolean get() = false
+
     val state: StateFlow<PlaybackState>
 
     /** The video on screen, and where, if any. Another clip starting takes its place, so it goes. */

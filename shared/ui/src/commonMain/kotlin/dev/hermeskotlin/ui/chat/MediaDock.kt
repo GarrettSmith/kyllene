@@ -164,9 +164,9 @@ private const val POPUP_CONTROLS_MS = 3_000L
 @Composable
 internal fun VideoPopup(player: ChatMediaPlayer, bottomInset: Dp, starting: () -> Boolean, onNotice: (String) -> Unit) {
     val shown = player.video.collectAsStateWithLifecycle().value ?: return
+    if (shown.mode == VideoMode.Inline) return
     val media = shown.media
     val state = player.state.collectAsStateWithLifecycle().value.of(media.key)
-    // Under full screen the window stays, so its view still holds the last frame when the picture comes back.
     if (shown.mode == VideoMode.Popup) KeepScreenOn(state.phase == PlaybackPhase.Playing)
     var corner by rememberSaveable { mutableStateOf(PopupCorner.BottomEnd) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -205,7 +205,7 @@ internal fun VideoPopup(player: ChatMediaPlayer, bottomInset: Dp, starting: () -
         ) {
             val aspect = state.videoAspect
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                VideoSurface(player, if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(), controls = false)
+                if (shown.mode == VideoMode.Popup) VideoSurface(player, if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(), controls = false)
             }
             // Over the picture, so the video's own view never takes the touches.
             Box(

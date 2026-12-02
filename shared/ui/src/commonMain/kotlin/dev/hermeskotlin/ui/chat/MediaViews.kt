@@ -225,7 +225,11 @@ internal fun webHost(source: String): String? {
 @Composable
 private fun ReplyClip(item: ReplyMedia, type: MediaType) {
     val load = LocalMediaLoader.current
-    val media = remember(item.source, type) { PlayableMedia(key = "reply|${item.source}", source = item.source, name = item.name, type = type) }
+    val message = LocalMessageKey.current.takeIf { type == MediaType.Video }
+    // Two replies can deliver the same file; only the tapped message owns its inline picture.
+    val media = remember(item.source, type, message) {
+        PlayableMedia(key = "reply|${item.source}" + (message?.let { "|$it" } ?: ""), source = item.source, name = item.name, type = type)
+    }
     MediaCard(media, save = { load(item.source) }, failure = stringResource(Res.string.chat_media_get_failed_gateway, item.name))
 }
 
