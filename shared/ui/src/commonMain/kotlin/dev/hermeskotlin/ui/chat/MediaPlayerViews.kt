@@ -1,5 +1,10 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -109,6 +114,7 @@ internal fun MediaCard(
     val shown = player.video.collectAsStateWithLifecycle().value?.takeIf { it.media.key == media.key }
     val resolve: (suspend () -> PlaySource)? = media.source?.let { source -> sources?.let { find -> suspend { find(source) } } }
     val canPlay = media.bytes != null || resolve != null
+    val thumbnail = if (media.type == MediaType.Video) rememberVideoThumbnail(media) else null
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val actions = rememberMediaActions()
     val notify = LocalNotice.current
@@ -161,8 +167,17 @@ internal fun MediaCard(
             .background(Theme[colors][surface])
             .padding(start = 6.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
     ) {
+        if (thumbnail != null) {
+            Box(Modifier.fillMaxWidth().clip(shape).clickable(enabled = canPlay, onClick = ::toggle), contentAlignment = Alignment.Center) {
+                Image(
+                    bitmap = thumbnail, contentDescription = media.name, contentScale = ContentScale.Fit,
+                    modifier = Modifier.heightIn(max = 480.dp).aspectRatio(thumbnail.width.toFloat() / thumbnail.height),
+                )
+                PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
+            if (thumbnail == null) PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(media.name, style = Theme[typography][label], color = Theme[colors][textColor], maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (media.type == MediaType.Audio && state.key != null && state.phase != PlaybackPhase.Failed) {
@@ -190,6 +205,9 @@ internal fun MediaCard(
         }
     }
 }
+
+@Composable
+internal expect fun rememberVideoThumbnail(media: PlayableMedia): ImageBitmap?
 
 /** What the row says under the name: the time, or why it can't play ([failed], said already). */
 @Composable

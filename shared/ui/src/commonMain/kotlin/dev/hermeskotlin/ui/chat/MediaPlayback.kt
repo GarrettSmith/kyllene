@@ -111,6 +111,25 @@ internal object NoMediaPlayer : ChatMediaPlayer {
 /** The player the messages under it play with. */
 internal val LocalChatMediaPlayer = staticCompositionLocalOf<ChatMediaPlayer> { NoMediaPlayer }
 
+internal class VideoThumbnailCache {
+    private val results = mutableMapOf<String, androidx.compose.ui.graphics.ImageBitmap?>()
+    fun contains(key: String): Boolean = results.containsKey(key)
+    operator fun get(key: String): androidx.compose.ui.graphics.ImageBitmap? {
+        if (!results.containsKey(key)) return null
+        return results.remove(key).also { results[key] = it }
+    }
+    operator fun set(key: String, bitmap: androidx.compose.ui.graphics.ImageBitmap?) {
+        results.remove(key)
+        if (results.size >= 4) results.remove(results.keys.first())
+        results[key] = bitmap
+    }
+}
+
+internal val LocalVideoThumbnails = staticCompositionLocalOf<VideoThumbnailCache?> { null }
+
+/** Stream-only preview resolution; never the playback resolver's whole-file fallback. */
+internal val LocalMediaThumbnailSources = staticCompositionLocalOf<(suspend (String) -> PlaySource)?> { null }
+
 /** Works out how to play a message's clip for the open chat (see `ChatViewModel.playSource`). */
 internal val LocalMediaSources = staticCompositionLocalOf<(suspend (String) -> PlaySource)?> { null }
 

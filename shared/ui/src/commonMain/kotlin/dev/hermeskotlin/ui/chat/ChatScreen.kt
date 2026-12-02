@@ -1159,6 +1159,7 @@ internal fun ChatView(
             }
             // Where the chat's audio rows are, so the bar over the composer shows only while the one playing is away.
             val clipRows = remember { ClipRows() }
+            val videoThumbnails = remember(conversationKey, actions) { VideoThumbnailCache() }
             val mediaPlayer = rememberChatMediaPlayer()
             Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { paneHeight = it.height; paneWidth = it.width }) {
                 Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
@@ -1177,6 +1178,8 @@ internal fun ChatView(
                         CompositionLocalProvider(
                             LocalMediaLoader provides actions::loadMedia,
                             LocalMediaSources provides actions.mediaSource,
+                            LocalMediaThumbnailSources provides actions.mediaThumbnailSource,
+                            LocalVideoThumbnails provides videoThumbnails,
                             LocalChatMediaPlayer provides mediaPlayer,
                             LocalClipRows provides clipRows,
                             LocalMediaStarting provides actions::mediaStarting,

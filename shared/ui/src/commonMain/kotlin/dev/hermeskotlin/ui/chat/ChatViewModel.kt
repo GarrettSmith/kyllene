@@ -1014,6 +1014,10 @@ class ChatViewModel(
         { source -> target.let { owner -> sources.resolve(source, owner?.gateway?.gatewayUrl, owner?.profile) } }
     }
 
+    override val mediaThumbnailSource: (suspend (String) -> PlaySource)? = mediaSources?.let { sources ->
+        { source -> target.let { owner -> sources.thumbnail(source, owner?.gateway?.gatewayUrl, owner?.profile) } }
+    }
+
     override fun mediaStarting(): Boolean {
         if (voice.chat.value.phase != VoicePhase.Off || voice.dictation.value.active) return false
         voice.stopReading()

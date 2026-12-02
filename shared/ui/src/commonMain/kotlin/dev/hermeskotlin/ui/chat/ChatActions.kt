@@ -72,6 +72,7 @@ interface ChatActions {
 
     /** How to play a clip the chat shows; null where the chat doesn't play audio and video. */
     val mediaSource: (suspend (String) -> PlaySource)? get() = null
+    val mediaThumbnailSource: (suspend (String) -> PlaySource)? get() = null
 
     /**
      * A clip is about to play: the chat's own voice stops for it. False keeps it from starting, while a voice

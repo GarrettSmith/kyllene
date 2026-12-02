@@ -215,6 +215,21 @@ class MediaStreamTest {
     }
 
     @Test
+    fun thumbnailsNeverDownloadFallbackFilesOrVisitExternalUrls() = runTest {
+        val asked = mutableListOf<String>()
+        val sources = MediaSources(MediaApi(createHttpClient(MockEngine { request ->
+            asked += request.url.encodedPath
+            respond("", HttpStatusCode.NotFound)
+        }))) { _, _ -> WebSession(listOf("hermes_session_at=t; Path=/"), emptyMap(), null) }
+        val preview = assertIs<PlaySource.Gateway>(sources.thumbnail("/opt/a.mp4", gateway, "rin"))
+        assertEquals(mediaStreamUrl(gateway, "/opt/a.mp4", "rin"), preview.url)
+        assertEquals(mapOf("Cookie" to "hermes_session_at=t"), preview.headers)
+        assertIs<PlaySource.Failed>(sources.thumbnail("https://example.com/a.mp4", gateway, "rin"))
+        assertIs<PlaySource.Failed>(sources.thumbnail("data:video/mp4;base64,AAAA", gateway, "rin"))
+        assertEquals(emptyList(), asked)
+    }
+
+    @Test
     fun aRefusedFileIsNotFetchedAnotherWay() = runTest {
         val asked = mutableListOf<String>()
         val sources = MediaSources(MediaApi(createHttpClient(MockEngine { request ->

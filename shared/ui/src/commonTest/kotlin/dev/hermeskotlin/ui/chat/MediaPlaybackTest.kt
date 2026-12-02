@@ -11,6 +11,19 @@ import kotlin.test.assertTrue
 class MediaPlaybackTest {
 
     @Test
+    fun previewCacheRetainsFailuresAndEvictsTheLeastRecentlyUsedWithinOneChat() {
+        val cache = VideoThumbnailCache()
+        for (key in listOf("a", "b", "c", "d")) cache[key] = null
+        assertTrue(cache.contains("a"))
+        assertNull(cache["a"])
+        cache["e"] = null
+        assertTrue(cache.contains("a"))
+        assertFalse(cache.contains("b"))
+        assertTrue(cache.contains("e"))
+        assertFalse(VideoThumbnailCache().contains("a"))
+    }
+
+    @Test
     fun timesReadAsAClockDoes() {
         assertEquals("0:00", formatPlayTime(0))
         assertEquals("0:00", formatPlayTime(-500))

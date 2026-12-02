@@ -113,6 +113,15 @@ sealed interface PlaySource {
  */
 class MediaSources(private val media: MediaApi, private val signIn: suspend (String, GatewayUrl) -> WebSession) {
 
+    /** Automatic previews never contact third-party URLs or fall back to downloading a whole file. */
+    suspend fun thumbnail(source: String, gateway: GatewayUrl?, profile: String?): PlaySource =
+        if (gateway == null || source.contains(":") && !source.startsWith("file:///")) {
+            PlaySource.Failed(ApiResult.Unavailable("No automatic preview."))
+        } else {
+            val url = mediaStreamUrl(gateway, source.removePrefix("file://"), profile)
+            PlaySource.Gateway(url, mediaRequestHeaders(signIn(url, gateway)))
+        }
+
     @OptIn(ExperimentalEncodingApi::class)
     suspend fun resolve(source: String, gateway: GatewayUrl?, profile: String?): PlaySource = when {
         source.startsWith("data:") -> {
