@@ -61,6 +61,9 @@ enum class RunningSend { Steer, Queue, StopAndSend }
 
 /** App-side preferences, kept on the device (not on the gateway). New fields need defaults. */
 @Serializable
+enum class ChatSwipeAction { NextUnread, NewChat }
+
+@Serializable
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.System,
     /** Dark mode uses true black backgrounds (OLED). */
@@ -137,6 +140,7 @@ data class AppSettings(
     val otherChatsAlerts: Boolean = false,
     /** With [otherChatsAlerts], a strip over the chat when another chat replies or starts waiting on the user. */
     val otherChatsBanner: Boolean = true,
+    val chatSwipeLeft: ChatSwipeAction = ChatSwipeAction.NextUnread,
     /** With [otherChatsAlerts], a short buzz when another chat starts waiting on the user (not for replies). */
     val otherChatsVibrate: Boolean = true,
     /**

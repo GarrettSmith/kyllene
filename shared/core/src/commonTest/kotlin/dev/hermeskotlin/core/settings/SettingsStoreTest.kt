@@ -66,6 +66,18 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun chatSwipeDefaultsToNextUnreadAndRemembersNewChat() = runTest {
+        val disk = InMemoryKeyValueStore()
+        disk.put("settings.v1", "{}")
+        val settings = SettingsStore(disk, backgroundScope)
+        assertEquals(ChatSwipeAction.NextUnread, settings.settings.filterNotNull().first().chatSwipeLeft)
+        settings.update { it.copy(chatSwipeLeft = ChatSwipeAction.NewChat) }
+        advanceUntilIdle()
+        val restored = SettingsStore(disk, backgroundScope).settings.filterNotNull().first()
+        assertEquals(ChatSwipeAction.NewChat, restored.chatSwipeLeft)
+    }
+
+    @Test
     fun startsWithDefaultsAndRemembersChanges() = runTest {
         val disk = InMemoryKeyValueStore()
         val first = SettingsStore(disk, backgroundScope)
