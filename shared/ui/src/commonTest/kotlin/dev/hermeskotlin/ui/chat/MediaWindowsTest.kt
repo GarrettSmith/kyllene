@@ -78,65 +78,110 @@ class MediaWindowsTest {
     }
 
     @Test
-    fun inlineVideoFloatsOnlyAfterLeavingTheReadableViewport() {
+    fun inlineVideoFloatsAtHalfVideoOcclusionNotHalfTheMessage() {
         val rows = ClipRows()
         val row = Any()
         val inline = ShownVideo(film, VideoMode.Inline)
         rows.viewport = Rect(0f, 100f, 400f, 800f)
-        rows.report(row, film.key, "message", Rect(0f, 50f, 400f, 150f))
+        rows.report(row, film.key, "message", Rect(0f, 0f, 400f, 3000f))
         rows.visibleMessages = setOf("message")
-        assertFalse(rows.shouldFloat(inline)) // Even one pixel readable keeps the picture inline.
-        rows.report(row, film.key, "message", Rect(0f, 1f, 400f, 101f))
-        assertFalse(rows.shouldFloat(inline))
-        rows.report(row, film.key, "message", Rect(0f, 0f, 400f, 100f))
-        assertTrue(rows.shouldFloat(inline))
-        assertFalse(rows.shouldFloat(null)) // No autoplay.
-        assertFalse(rows.shouldFloat(inline.movedTo(VideoMode.Full)))
-        assertFalse(rows.shouldFloat(inline.movedTo(VideoMode.Popup)))
+        rows.reportVideo(row, film.key, Rect(0f, 51f, 400f, 151f))
+        assertFalse(rows.shouldFloat(inline, held(film, PlaybackPhase.Playing)))
+        rows.reportVideo(row, film.key, Rect(0f, 50f, 400f, 150f))
+        assertTrue(rows.shouldFloat(inline, held(film, PlaybackPhase.Playing)))
+        assertFalse(rows.shouldFloat(null, held(film, PlaybackPhase.Playing)))
+        assertFalse(rows.shouldFloat(inline.movedTo(VideoMode.Full), held(film, PlaybackPhase.Playing)))
+        assertFalse(rows.shouldFloat(inline.movedTo(VideoMode.Popup), held(film, PlaybackPhase.Playing)))
         rows.forget(row)
-        assertFalse(rows.shouldFloat(inline)) // Detaching a row in a visible message isn't a scroll.
-        rows.visibleMessages = setOf("other-message")
-        assertTrue(rows.shouldFloat(inline)) // An instantaneous list jump also hands off.
-        rows.visibleMessages = null // Detach, rotation and backgrounding aren't viewport requests.
-        assertFalse(rows.shouldFloat(inline))
-        rows.report(row, film.key, "message", Rect(0f, 200f, 400f, 300f))
-        rows.visibleMessages = setOf("message")
-        assertFalse(rows.shouldFloat(inline.movedTo(VideoMode.Popup)))
+        assertFalse(rows.shouldFloat(inline, held(film, PlaybackPhase.Playing))) // Disposal in a visible message isn't scrolling.
+        rows.visibleMessages = setOf("other")
+        assertTrue(rows.shouldFloat(inline, held(film, PlaybackPhase.Playing))) // Also supports instant list jumps.
+        rows.visibleMessages = null
+        assertFalse(rows.shouldFloat(inline, held(film, PlaybackPhase.Playing)))
         rows.viewport = null
-        assertFalse(rows.shouldFloat(inline))
-        assertFalse(ClipRows().shouldFloat(inline))
+        assertFalse(rows.shouldFloat(inline, held(film, PlaybackPhase.Playing)))
     }
 
     @Test
-    fun onlyAutoDetachedVideoReturnsAfterHalfItsRowIsReadable() {
+    fun autoDetachedVideoReturnsAt65PercentWithHysteresis() {
         val rows = ClipRows()
         val row = Any()
         rows.viewport = Rect(0f, 100f, 400f, 800f)
         rows.visibleMessages = setOf("message")
+        rows.report(row, film.key, "message", Rect(0f, 0f, 400f, 3000f))
         val inline = ShownVideo(film, VideoMode.Inline)
         val detached = inline.movedTo(VideoMode.Detached)
-        rows.report(row, film.key, "message", Rect(0f, 800f, 400f, 1000f))
-        assertEquals(VideoMode.Detached, rows.nextVideoMode(inline))
-        rows.report(row, film.key, "message", Rect(0f, 750f, 400f, 950f))
-        assertNull(rows.nextVideoMode(detached))
-        rows.report(row, film.key, "message", Rect(0f, 700f, 400f, 900f))
-        assertEquals(VideoMode.Inline, rows.nextVideoMode(detached))
-        assertNull(rows.nextVideoMode(inline.movedTo(VideoMode.Popup)))
-        assertNull(rows.nextVideoMode(inline.movedTo(VideoMode.Full)))
-        val explicit = ShownVideo(film, VideoMode.Popup)
-        val full = ShownVideo(film, VideoMode.Full)
-        assertEquals(explicit, explicit.movedTo(VideoMode.Inline)) // Ignore a stale automatic return after explicit intent.
+        rows.reportVideo(row, film.key, Rect(0f, 700f, 400f, 900f))
+        assertEquals(VideoMode.Detached, rows.nextVideoMode(inline, held(film, PlaybackPhase.Playing))) // Exactly 50% visible.
+        rows.reportVideo(row, film.key, Rect(0f, 672f, 400f, 872f))
+        assertNull(rows.nextVideoMode(detached, held(film, PlaybackPhase.Playing))) // 64% visible.
+        assertNull(rows.nextVideoMode(inline, held(film, PlaybackPhase.Playing))) // Dead band preserves current presentation.
+        rows.reportVideo(row, film.key, Rect(0f, 670f, 400f, 870f))
+        assertEquals(VideoMode.Inline, rows.nextVideoMode(detached, held(film, PlaybackPhase.Playing)))
+        val popup = inline.movedTo(VideoMode.Popup)
+        val full = inline.movedTo(VideoMode.Full)
+        assertNull(rows.nextVideoMode(popup, held(film, PlaybackPhase.Playing)))
+        assertNull(rows.nextVideoMode(full, held(film, PlaybackPhase.Playing)))
+        assertEquals(popup, popup.movedTo(VideoMode.Inline)) // Drag intent still wins.
         assertEquals(full, full.movedTo(VideoMode.Detached))
-        rows.report(row, film.key, "message", Rect(0f, 799f, 400f, 999f))
-        assertNull(rows.nextVideoMode(inline)) // Returning inline doesn't detach again at the half-visible edge.
-        assertNull(rows.nextVideoMode(detached))
+        val exited = full.movedTo(VideoMode.Inline)
+        assertEquals(inline, exited)
+        assertNull(rows.nextVideoMode(exited, held(film, PlaybackPhase.Playing)))
+        rows.reportVideo(row, film.key, Rect(0f, 800f, 400f, 1000f))
+        assertEquals(VideoMode.Detached, rows.nextVideoMode(exited, held(film, PlaybackPhase.Playing)))
         rows.visibleMessages = null
-        assertNull(rows.nextVideoMode(detached))
+        assertNull(rows.nextVideoMode(detached, held(film, PlaybackPhase.Playing)))
         rows.forget(row)
         rows.visibleMessages = setOf("other")
-        assertNull(rows.nextVideoMode(detached))
-        assertEquals(VideoMode.Detached, rows.nextVideoMode(inline))
-        assertNull(rows.nextVideoMode(null))
+        assertNull(rows.nextVideoMode(detached, held(film, PlaybackPhase.Playing)))
+        assertEquals(VideoMode.Detached, rows.nextVideoMode(inline, held(film, PlaybackPhase.Playing)))
+        assertNull(rows.nextVideoMode(null, held(film, PlaybackPhase.Playing)))
+    }
+
+    @Test
+    fun automaticDetachRequiresMatchingPlayingVideoAndRechecksStalePhase() {
+        val rows = ClipRows()
+        val row = Any()
+        rows.viewport = Rect(0f, 0f, 400f, 800f)
+        rows.visibleMessages = setOf("message")
+        rows.report(row, film.key, "message", Rect(0f, 600f, 400f, 1200f))
+        rows.reportVideo(row, film.key, Rect(0f, 600f, 400f, 1000f))
+        val inline = ShownVideo(film, VideoMode.Inline)
+        val playing = held(film, PlaybackPhase.Playing).copy(positionMs = 12_345)
+        assertEquals(VideoMode.Detached, rows.nextVideoMode(inline, playing))
+        for (phase in PlaybackPhase.entries.filter { it != PlaybackPhase.Playing }) {
+            assertNull(rows.nextVideoMode(inline, playing.copy(phase = phase)), "$phase must stay inline")
+        }
+        assertNull(rows.nextVideoMode(inline, held(song, PlaybackPhase.Playing)))
+        assertNull(rows.nextVideoMode(inline, PlaybackState()))
+        // Same shown video, but paused or switched after the original Playing observation.
+        val observed = rows.nextVideoMode(inline, playing)
+        assertEquals(VideoMode.Detached, observed)
+        assertNull(rows.nextVideoMode(inline, playing.copy(phase = PlaybackPhase.Paused)))
+        assertNull(rows.nextVideoMode(inline, playing.copy(key = song.key)))
+        // Pause never dismisses an existing float or prevents its visibility-based return.
+        val paused = playing.copy(phase = PlaybackPhase.Paused)
+        val detached = inline.movedTo(VideoMode.Detached)
+        assertNull(rows.nextVideoMode(detached, paused))
+        rows.reportVideo(row, film.key, Rect(0f, 540f, 400f, 940f)) // 65% visible.
+        assertEquals(VideoMode.Inline, rows.nextVideoMode(detached, paused))
+        assertNull(rows.nextVideoMode(detached, paused.copy(key = song.key)))
+        assertEquals(12_345L, paused.positionMs)
+    }
+
+    @Test
+    fun popupUsesDecodedAspectAndFitsTheAvailableArea() {
+        val area = Size(720f, 900f)
+        val portrait = popupVideoSize(324f, area, 24f, 9f / 16f)
+        assertEquals(9f / 16f, portrait.width / portrait.height, .001f)
+        assertEquals(576f, portrait.height, .01f)
+        val short = popupVideoSize(324f, Size(720f, 260f), 24f, 9f / 16f)
+        assertTrue(short.height <= 212f)
+        assertEquals(9f / 16f, short.width / short.height, .001f)
+        val anamorphic = popupVideoSize(324f, area, 24f, (720f * 2f) / 576f)
+        assertEquals(2.5f, anamorphic.width / anamorphic.height, .001f)
+        assertEquals(16f / 9f, popupVideoSize(324f, area, 24f, Float.NaN).let { it.width / it.height }, .001f)
+        assertEquals(Size.Zero, popupVideoSize(324f, Size.Zero, 24f, null))
     }
 
     @Test
@@ -210,5 +255,8 @@ class MediaWindowsTest {
         assertSame(window2, surfaces.owner(VideoMode.Full))
         surfaces.add(window2, VideoMode.Popup)
         assertEquals(listOf(window2), surfaces.all())
+        surfaces.add(window2, VideoMode.Inline)
+        surfaces.add(full, VideoMode.Full)
+        assertSame(window2, surfaces.owner(VideoMode.Inline)) // Same live view updates its mode without re-mounting.
     }
 }

@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.ui.Modifier
+import dev.hermeskotlin.ui.resources.*
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
@@ -24,6 +26,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
@@ -51,6 +54,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+
+/** Decoder display geometry, not the encoded Format rotation (which may already have been applied). */
+internal fun decodedVideoAspect(size: VideoSize): Float? {
+    if (size.width <= 0 || size.height <= 0) return null
+    val ratio = size.width * size.pixelWidthHeightRatio / size.height
+    return ratio.takeIf { it.isFinite() && it > 0f }
+}
 
 @Composable
 internal actual fun rememberChatMediaPlayer(): ChatMediaPlayer {
@@ -85,6 +95,8 @@ internal actual fun rememberVideoTouchExploration(): Boolean {
 internal actual fun VideoSurface(player: ChatMediaPlayer, modifier: Modifier, controls: Boolean) {
     val android = player as? AndroidChatMediaPlayer
     if (controls) {
+        val zoomLabel = stringResource(Res.string.chat_media_zoom_in)
+        val resetLabel = stringResource(Res.string.chat_media_reset_zoom)
         AndroidView(
             factory = { context ->
                 PlayerView(context).apply {
@@ -96,6 +108,7 @@ internal actual fun VideoSurface(player: ChatMediaPlayer, modifier: Modifier, co
                     controllerAutoShow = true
                     // Coming from the window, the last frame stays up until the next one, not a black flash.
                     setKeepContentOnPlayerReset(true)
+                    FullscreenVideoZoom(this, zoomLabel, resetLabel)
                 }
             },
             update = { view -> android?.showOn(view, VideoMode.Full) },
@@ -105,7 +118,8 @@ internal actual fun VideoSurface(player: ChatMediaPlayer, modifier: Modifier, co
     } else {
         AndroidView(
             factory = { context -> TextureView(context) },
-            update = { view -> android?.showOn(view, player.video.value?.mode ?: VideoMode.Popup) },
+            // Inline and floating share this output, including while fullscreen covers it.
+            update = { view -> android?.showOn(view, VideoMode.Inline) },
             onRelease = { view -> android?.leave(view) },
             modifier = modifier,
         )
@@ -349,40 +363,29 @@ internal class AndroidChatMediaPlayer private constructor(
     /** [view] left the screen; another one, if any, takes the picture back. */
     fun leave(view: View) {
         surfaces.remove(view)
-        detach(view)
         attachSurface()
     }
 
     /** The view the player draws into now, so a second call to attach it changes nothing. */
     private var drawingOn: View? = null
 
-    /**
-     * The player draws into one surface at a time: every other view lets go of it before the newest takes it, so a
-     * move between the window and full screen never has two surfaces fighting over the decoder.
-     */
+    /** Attach the replacement first, so Media3 never has to drop to a null output between two available views. */
     private fun attachSurface() {
-        val owner = surfaces.owner(_video.value?.mode)
-        // Let go first, so the new surface is the only one the decoder has.
-        surfaces.all().filter { it !== owner }.forEach(::detach)
-        val exo = exoPlayer
-        if (owner == null || exo == null) {
-            drawingOn = null
-            return
-        }
+        val exo = exoPlayer ?: return
+        val mode = _video.value?.mode
+        val owner = mode?.let { surfaces.owner(if (it == VideoMode.Full) VideoMode.Full else VideoMode.Inline) }
+        val previous = drawingOn
+        if (owner === previous) return
         when (owner) {
-            is PlayerView -> if (owner.player !== exo) owner.player = exo
-            is TextureView -> if (drawingOn !== owner) exo.setVideoTextureView(owner)
+            is PlayerView -> owner.player = exo
+            is TextureView -> exo.setVideoTextureView(owner)
         }
         drawingOn = owner
-    }
-
-    private fun detach(view: View) {
-        when (view) {
-            is PlayerView -> if (view.player != null) view.player = null
-            // Only clears the player's surface while it is this view's.
-            is TextureView -> exoPlayer?.clearVideoTextureView(view)
+        // Media3's view-specific clears do not clear the new output.
+        when (previous) {
+            is PlayerView -> previous.player = null
+            is TextureView -> exo.clearVideoTextureView(previous)
         }
-        if (drawingOn === view) drawingOn = null
     }
 
     private fun build(): ExoPlayer = ExoPlayer.Builder(context)
@@ -417,7 +420,7 @@ internal class AndroidChatMediaPlayer private constructor(
                 positionMs = if (phase == PlaybackPhase.Ended) exo.duration.coerceAtLeast(0) else exo.currentPosition,
                 durationMs = exo.duration.takeIf { d -> d != C.TIME_UNSET && d > 0 },
                 failure = null,
-                videoAspect = exo.videoSize.takeIf { v -> v.width > 0 && v.height > 0 }?.let { v -> v.width * v.pixelWidthHeightRatio / v.height },
+                videoAspect = decodedVideoAspect(exo.videoSize),
             )
         }
         if (exo.isPlaying) startTicking() else stopTicking()

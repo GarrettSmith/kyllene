@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +45,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -56,9 +59,12 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.Ellipsis
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.PictureInPicture2
+import com.composables.icons.lucide.Minimize2
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Share2
@@ -75,7 +81,9 @@ import dev.hermeskotlin.designsystem.accentSoft
 import dev.hermeskotlin.designsystem.accentText
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
+import dev.hermeskotlin.designsystem.components.DropdownMenu
 import dev.hermeskotlin.designsystem.components.IconButton
+import dev.hermeskotlin.designsystem.components.MenuAction
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.label
@@ -115,6 +123,8 @@ internal fun MediaCard(
     val resolve: (suspend () -> PlaySource)? = media.source?.let { source -> sources?.let { find -> suspend { find(source) } } }
     val canPlay = media.bytes != null || resolve != null
     val thumbnail = if (media.type == MediaType.Video) rememberVideoThumbnail(media) else null
+    val inlineCard = media.type == MediaType.Video && player.inlineVideo && rows != null
+    val verticalInset = 6.dp
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val actions = rememberMediaActions()
     val notify = LocalNotice.current
@@ -150,6 +160,7 @@ internal fun MediaCard(
     // The dock stands in for audio and video only once their row has left the readable viewport.
     val message = LocalMessageKey.current
     val row = remember { Any() }
+
     if (rows != null) DisposableEffect(rows, row) { onDispose { rows.forget(row) } }
     Column(
         Modifier
@@ -164,39 +175,54 @@ internal fun MediaCard(
             .clip(shape)
             .border(1.dp, Theme[colors][stroke], shape)
             .background(Theme[colors][surface])
-            .padding(start = 6.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 6.dp, end = 4.dp, top = verticalInset, bottom = verticalInset),
     ) {
-        if (shown?.mode == VideoMode.Inline) {
-            KeepScreenOn(state.phase == PlaybackPhase.Playing)
+
+        val reportVideo = if (rows == null) Modifier else {
+            val report: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { coordinates ->
+                rows.reportVideo(row, media.key, Rect(coordinates.positionInWindow(), coordinates.size.toSize()))
+            }
+            // Placement feeds the overlay early; global positioning also catches ancestor-layer moves.
+            Modifier.onPlaced(report).onGloballyPositioned(report)
+        }
+        if (shown != null && inlineCard) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.heightIn(max = 480.dp)
                         .aspectRatio(state.videoAspect ?: (thumbnail?.let { it.width.toFloat() / it.height } ?: (16f / 9f)))
-                        .clip(shape).background(Color.Black),
+                        .then(reportVideo).clip(shape).background(Color.Black),
                     contentAlignment = Alignment.Center,
                 ) {
-                    VideoSurface(player, Modifier.fillMaxSize(), controls = false)
-                    VideoControls(
-                        modifier = Modifier.matchParentSize(), description = media.name, media = media, state = state,
-                        onToggle = ::toggle, onExpand = { player.showVideo(VideoMode.Full) }, onClose = player::closeVideo,
-                        onPopOut = { player.showVideo(VideoMode.Popup) },
-                    )
+                    if (shown.mode == VideoMode.Full) thumbnail?.let {
+                        Image(it, media.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    }
                 }
             }
         } else if (thumbnail != null) {
-            Box(Modifier.fillMaxWidth().clip(shape).clickable(enabled = canPlay, onClick = ::toggle), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().then(if (inlineCard) Modifier else Modifier.clip(shape).clickable(enabled = canPlay, onClick = ::toggle)), contentAlignment = Alignment.Center) {
                 Image(
                     bitmap = thumbnail, contentDescription = media.name, contentScale = ContentScale.Fit,
-                    modifier = Modifier.heightIn(max = 480.dp).aspectRatio(thumbnail.width.toFloat() / thumbnail.height),
+                    modifier = Modifier.heightIn(max = 480.dp).aspectRatio(thumbnail.width.toFloat() / thumbnail.height).then(reportVideo)
+                        .then(if (inlineCard) Modifier.clip(shape).clickable(enabled = canPlay, onClick = ::toggle) else Modifier),
                 )
-                PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
+                if (!inlineCard) PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (thumbnail == null && shown?.mode != VideoMode.Inline) PlayButton(media, state, enabled = canPlay, onClick = ::toggle)
+        Row(
+            Modifier.padding(top = if (inlineCard && (shown != null || thumbnail != null)) verticalInset else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (if (inlineCard) shown == null || shown.mode == VideoMode.Inline else thumbnail == null) {
+                PlayButton(media, state, enabled = canPlay, onClick = ::toggle, inlineVideo = inlineCard)
+            } else if (inlineCard) {
+                Spacer(Modifier.size(48.dp)) // Keep the row steady while the controls are in the window.
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(media.name, style = Theme[typography][label], color = Theme[colors][textColor], maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (media.type == MediaType.Audio && state.key != null && state.phase != PlaybackPhase.Failed) {
+                if ((media.type == MediaType.Audio || inlineCard && shown?.mode == VideoMode.Inline) &&
+                    state.key != null && state.phase != PlaybackPhase.Failed
+                ) {
                     SeekBar(state, onSeek = { player.seekTo(media.key, it) })
                 }
                 Text(
@@ -210,9 +236,32 @@ internal fun MediaCard(
             if (media.type == MediaType.Audio && state.key != null && state.phase != PlaybackPhase.Failed) {
                 SpeedButton(state.speed) { player.setSpeed(media.key, nextSpeed(state.speed)) }
             }
+            if (inlineCard && (shown == null || shown.mode == VideoMode.Inline)) {
+                IconButton(Lucide.Maximize2, contentDescription = stringResource(Res.string.chat_media_full_screen), enabled = canPlay, onClick = {
+                    when {
+                        shown != null -> player.showVideo(VideoMode.Full)
+                        starting() -> player.openVideo(media, resolve, VideoMode.Full)
+                        else -> notify(waitForVoice)
+                    }
+                })
+            }
             if (save != null) {
                 if (busy) {
                     Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
+                } else if (inlineCard) {
+                    var menuOpen by remember(media.key) { mutableStateOf(false) }
+                    DropdownMenu(expanded = menuOpen, onExpandedChange = { menuOpen = it }, above = true, items = {
+                        MenuAction(stringResource(Res.string.common_download), Lucide.Download) {
+                            menuOpen = false
+                            withBytes { notify(actions.save(it, media.name)) }
+                        }
+                        MenuAction(stringResource(Res.string.chat_share), Lucide.Share2) {
+                            menuOpen = false
+                            withBytes { actions.share(it, media.name) }
+                        }
+                    }) {
+                        IconButton(Lucide.Ellipsis, contentDescription = stringResource(Res.string.chat_media_actions, media.name), onClick = { menuOpen = true })
+                    }
                 } else {
                     IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, media.name), onClick = { withBytes { notify(actions.save(it, media.name)) } })
                     IconButton(Lucide.Share2, contentDescription = stringResource(Res.string.chat_share_named, media.name), onClick = { withBytes { actions.share(it, media.name) } })
@@ -245,18 +294,27 @@ private fun statusLine(media: PlayableMedia, state: PlaybackState, canPlay: Bool
 }
 
 @Composable
-private fun PlayButton(media: PlayableMedia, state: PlaybackState, enabled: Boolean, onClick: () -> Unit) {
+private fun PlayButton(media: PlayableMedia, state: PlaybackState, enabled: Boolean, onClick: () -> Unit, inlineVideo: Boolean = false) {
     val playing = state.phase == PlaybackPhase.Playing
     val loading = state.phase == PlaybackPhase.Loading
+    val videoStyle = media.type == MediaType.Video && !inlineVideo
+    val tint = if (videoStyle) Color.White else Theme[colors][onAccent]
+    val background = when {
+        videoStyle -> Color.Transparent
+        enabled -> Theme[colors][accent]
+        else -> Theme[colors][surface3]
+    }
     val icon = when {
-        media.type == MediaType.Video -> videoPlayIcon(playing)
+        videoStyle -> videoPlayIcon(playing)
         playing -> Lucide.Pause
         state.phase == PlaybackPhase.Failed -> Lucide.RotateCcw
         else -> Lucide.Play
     }
     val description = stringResource(
         when {
+            loading && inlineVideo -> Res.string.chat_media_loading
             playing || loading -> Res.string.chat_media_pause_named
+            inlineVideo && state.phase == PlaybackPhase.Ended -> Res.string.chat_media_replay_named
             state.phase == PlaybackPhase.Failed -> Res.string.chat_media_retry_named
             else -> Res.string.chat_media_play_named
         },
@@ -264,15 +322,15 @@ private fun PlayButton(media: PlayableMedia, state: PlaybackState, enabled: Bool
     )
     UnstyledButton(
         onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(48.dp).padding(4.dp).clip(CircleShape).background(if (enabled) Theme[colors][accent] else Theme[colors][surface3]),
-        indication = rememberColoredIndication(Theme[colors][onAccent]),
+        enabled = enabled && !(inlineVideo && loading),
+        modifier = Modifier.size(48.dp).padding(4.dp).clip(CircleShape).background(background),
+        indication = rememberColoredIndication(tint),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (loading) {
-                Spinner(Modifier.size(18.dp).semantics { contentDescription = description }, color = Theme[colors][onAccent])
+                Spinner(Modifier.size(18.dp).semantics { contentDescription = description }, color = tint)
             } else {
-                UnstyledIcon(icon, contentDescription = description, tint = if (enabled) Theme[colors][onAccent] else Theme[colors][textTertiary], modifier = Modifier.size(if (media.type == MediaType.Video) 40.dp else 18.dp))
+                UnstyledIcon(icon, contentDescription = description, tint = if (videoStyle || enabled) tint else Theme[colors][textTertiary], modifier = Modifier.size(if (videoStyle) 40.dp else 18.dp))
             }
         }
     }
@@ -339,8 +397,8 @@ private fun SpeedButton(speed: Float, onClick: () -> Unit) {
 
 /**
  * The video the player shows full screen, over whatever is open. Its state lives in the player, so a turn of the
- * phone or a fold rebuilds the screen around the same playback. Back or the window button hands it back to the
- * window over the chat, playing on; Close ends it.
+ * phone or a fold rebuilds the screen around the same playback. Back or Exit returns to the Android row;
+ * viewport tracking detaches it if offscreen. Desktop returns to its window; Close ends playback.
  */
 @Composable
 internal fun VideoViewer() {
@@ -348,9 +406,10 @@ internal fun VideoViewer() {
     val media = player.video.collectAsStateWithLifecycle().value?.takeIf { it.mode == VideoMode.Full }?.media ?: return
     val state = player.state.collectAsStateWithLifecycle().value.of(media.key)
     KeepScreenOn(state.phase == PlaybackPhase.Playing)
-    Dialog(onDismissRequest = { player.showVideo(VideoMode.Popup) }, properties = fullScreenDialogProperties()) {
+    val exit = { player.showVideo(if (player.inlineVideo) VideoMode.Inline else VideoMode.Popup) }
+    Dialog(onDismissRequest = exit, properties = fullScreenDialogProperties()) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            VideoSurface(player, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing))
+            key(media.key) { VideoSurface(player, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) }
             if (state.phase == PlaybackPhase.Failed) {
                 Text(
                     state.failure?.text() ?: stringResource(Res.string.chat_media_video_failed),
@@ -369,7 +428,7 @@ internal fun VideoViewer() {
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_close), onClick = player::closeVideo, tint = Color.White)
+                if (!player.inlineVideo) IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_close), onClick = player::closeVideo, tint = Color.White)
                 Text(
                     media.name,
                     style = Theme[typography][label],
@@ -378,7 +437,11 @@ internal fun VideoViewer() {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 )
-                IconButton(Lucide.PictureInPicture2, contentDescription = stringResource(Res.string.chat_media_play_in_window), onClick = { player.showVideo(VideoMode.Popup) }, tint = Color.White)
+                if (player.inlineVideo) {
+                    IconButton(Lucide.Minimize2, contentDescription = stringResource(Res.string.chat_media_exit_full_screen), onClick = exit, tint = Color.White)
+                } else {
+                    IconButton(Lucide.PictureInPicture2, contentDescription = stringResource(Res.string.chat_media_play_in_window), onClick = exit, tint = Color.White)
+                }
             }
         }
     }

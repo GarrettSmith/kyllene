@@ -1162,12 +1162,13 @@ internal fun ChatView(
             val videoThumbnails = remember(conversationKey, actions) { VideoThumbnailCache() }
             val mediaPlayer = rememberChatMediaPlayer()
             val shownVideo by mediaPlayer.video.collectAsStateWithLifecycle()
+            val videoPlayback = mediaPlayer.state.collectAsStateWithLifecycle()
             LaunchedEffect(mediaPlayer, clipRows) {
                 snapshotFlow {
-                    shownVideo?.let { shown -> clipRows.nextVideoMode(shown)?.let { shown to it } }
+                    shownVideo?.let { shown -> clipRows.nextVideoMode(shown, videoPlayback.value)?.let { shown to it } }
                 }.collect { change ->
                     val (observed, mode) = change ?: return@collect
-                    if (mediaPlayer.video.value == observed) mediaPlayer.showVideo(mode)
+                    if (mediaPlayer.video.value == observed && clipRows.nextVideoMode(observed, mediaPlayer.state.value) == mode) mediaPlayer.showVideo(mode)
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { paneHeight = it.height; paneWidth = it.width }) {
@@ -1390,7 +1391,7 @@ internal fun ChatView(
                     )
                 }
                 // A video plays in a window over all of it, clear of the composer, while the chat goes on beneath.
-                VideoPopup(mediaPlayer, bottomInset = dockInset, starting = actions::mediaStarting, onNotice = onNotice)
+                VideoPopup(mediaPlayer, bottomInset = dockInset, starting = actions::mediaStarting, onNotice = onNotice, rows = clipRows)
             }
         }
         AnimatedVisibility(visible = voiceFull, enter = fadeIn(), exit = fadeOut()) {
@@ -2171,6 +2172,10 @@ private fun Messages(
             fold.onNavigate = {}
             fold.heldOpen = false
         }
+    }
+    DisposableEffect(listState, clipRows) {
+        clipRows.scrollState = listState
+        onDispose { if (clipRows.scrollState === listState) clipRows.scrollState = null }
     }
     LaunchedEffect(listState, clipRows) {
         try {

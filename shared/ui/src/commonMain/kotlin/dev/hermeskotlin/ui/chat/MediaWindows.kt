@@ -25,7 +25,7 @@ internal fun ShownVideo?.afterPlay(key: String): ShownVideo? = this?.takeIf { it
 
 /** The shown video moved to [mode]; nothing when none is shown, as there's nothing to move. */
 internal fun ShownVideo?.movedTo(mode: VideoMode): ShownVideo? = when {
-    mode == VideoMode.Inline && this?.mode != VideoMode.Detached -> this
+    mode == VideoMode.Inline && this?.mode != VideoMode.Detached && this?.mode != VideoMode.Full -> this
     mode == VideoMode.Detached && this?.mode != VideoMode.Inline -> this
     else -> this?.copy(mode = mode)
 }
@@ -43,6 +43,15 @@ internal fun rowInView(row: Rect, viewport: Rect): Boolean {
     if (row.height <= 0f) return false
     val seen = minOf(row.bottom, viewport.bottom) - maxOf(row.top, viewport.top)
     return seen >= row.height / 2
+}
+
+/** Fit the decoded display aspect inside the readable area, including a portrait clip above a keyboard. */
+internal fun popupVideoSize(width: Float, area: Size, margin: Float, aspect: Float?): Size {
+    val ratio = aspect?.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
+    val maxWidth = (area.width - 2 * margin).coerceAtLeast(0f)
+    val maxHeight = (area.height - 2 * margin).coerceAtLeast(0f)
+    val w = minOf(width, maxWidth, maxHeight * ratio).coerceAtLeast(0f)
+    return Size(w, w / ratio)
 }
 
 /** The corners the video window settles in. */
@@ -89,31 +98,38 @@ internal class ClipRows {
     /** The part of the window the messages can be read in: the list, less what floats over its bottom. */
     var viewport: Rect? by mutableStateOf(null)
 
+    /** Inline lives in the overlay but drags must still scroll the actual message list. */
+    var scrollState: androidx.compose.foundation.gestures.ScrollableState? by mutableStateOf(null)
+
     /** Null while the list is detached; row disposal alone is not a viewport change. */
     var visibleMessages: Set<String>? by mutableStateOf(null)
 
-    fun nextVideoMode(video: ShownVideo?): VideoMode? = when {
+    fun nextVideoMode(video: ShownVideo?, playback: PlaybackState): VideoMode? = when {
         visibleMessages == null -> null
-        shouldFloat(video) -> VideoMode.Detached
-        // Detach at zero visible pixels, return at half a row: don't flap at the viewport edge.
-        video?.mode == VideoMode.Detached && inView(video.media.key) -> VideoMode.Inline
+        shouldFloat(video, playback) -> VideoMode.Detached
+        // The picture, not the whole message: 50% out, 65% back, without edge flapping.
+        video?.mode == VideoMode.Detached && playback.key == video.media.key && (videoVisibleFraction(video.media.key) ?: 0f) >= .65f -> VideoMode.Inline
         else -> null
     }
 
-    fun shouldFloat(video: ShownVideo?): Boolean =
-        video?.mode == VideoMode.Inline && visibleMessages != null && fullyOutside(video.media.key)
+    fun shouldFloat(video: ShownVideo?, playback: PlaybackState): Boolean =
+        video?.mode == VideoMode.Inline && playback.phase == PlaybackPhase.Playing && playback.key == video.media.key && visibleMessages != null &&
+            videoVisibleFraction(video.media.key)?.let { it <= .5f } == true
 
-    private fun fullyOutside(clip: String): Boolean {
-        val area = viewport ?: return false
-        val bounds = boundsOf(clip) ?: return messageOf(clip)?.let { it !in visibleMessages.orEmpty() } == true
-        return bounds.bottom <= area.top || bounds.top >= area.bottom ||
-            bounds.right <= area.left || bounds.left >= area.right
+    private fun videoVisibleFraction(clip: String): Float? {
+        val area = viewport ?: return null
+        val bounds = videoBoundsOf(clip) ?: return if (messageOf(clip)?.let { it !in visibleMessages.orEmpty() } == true) 0f else null
+        if (bounds.width <= 0f || bounds.height <= 0f) return null
+        val width = (minOf(bounds.right, area.right) - maxOf(bounds.left, area.left)).coerceAtLeast(0f)
+        val height = (minOf(bounds.bottom, area.bottom) - maxOf(bounds.top, area.top)).coerceAtLeast(0f)
+        return (width * height / (bounds.width * bounds.height)).coerceIn(0f, 1f)
     }
 
     /** A clip whose message to bring into view; the list takes it and clears it. */
     var goTo: String? by mutableStateOf(null)
 
     private val rows = mutableStateMapOf<Any, Seen>()
+    private val videos = mutableStateMapOf<Any, Seen>()
     private val owners = mutableMapOf<String, String>()
 
     /** Row [row] shows [clip] in message [message] at [bounds], in window coordinates. */
@@ -127,7 +143,16 @@ internal class ClipRows {
     /** Row [row] left the screen (its message scrolled out of the list). */
     fun forget(row: Any) {
         rows.remove(row)
+        videos.remove(row)
     }
+
+    fun reportVideo(row: Any, clip: String, bounds: Rect) {
+        if (bounds.width <= 0f || bounds.height <= 0f) return
+        val seen = Seen(clip, bounds)
+        if (videos[row] != seen) videos[row] = seen
+    }
+
+    fun videoBoundsOf(clip: String): Rect? = videos.values.firstOrNull { it.clip == clip }?.bounds
 
     fun inView(clip: String): Boolean {
         val viewport = viewport ?: return false
@@ -167,7 +192,8 @@ internal class SurfaceOwners<T : Any> {
 
     /** [view] is on screen, for [mode]. */
     fun add(view: T, mode: VideoMode) {
-        if (shown.none { it.first === view }) shown += view to mode
+        val index = shown.indexOfFirst { it.first === view }
+        if (index < 0) shown += view to mode else shown[index] = view to mode
     }
 
     /** [view] left the screen. */
