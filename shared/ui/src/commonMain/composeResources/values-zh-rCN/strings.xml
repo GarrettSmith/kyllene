@@ -53,9 +53,12 @@
     <string name="accent_teal">青色</string>
     <string name="accent_custom">自定义</string>
     <string name="accent_custom_title">自定义强调色</string>
-    <string name="accent_channel_red">红</string>
-    <string name="accent_channel_green">绿</string>
-    <string name="accent_channel_blue">蓝</string>
+    <string name="accent_hue">色相</string>
+    <string name="accent_saturation">饱和度</string>
+    <string name="accent_brightness">亮度</string>
+    <string name="accent_saturation_brightness">饱和度和亮度</string>
+    <string name="accent_hex">十六进制</string>
+    <string name="accent_hex_invalid">请输入 #RRGGBB 格式的颜色。</string>
     <string name="accent_custom_adjusted">已在浅色或深色模式下调整，以保证文字清晰可读。</string>
     <string name="settings_app_icon">应用图标</string>
     <string name="settings_language">语言</string>

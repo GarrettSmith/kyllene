@@ -53,9 +53,12 @@
     <string name="accent_teal">Turquoise</string>
     <string name="accent_custom">Personnalisée</string>
     <string name="accent_custom_title">Couleur d’accent personnalisée</string>
-    <string name="accent_channel_red">Rouge</string>
-    <string name="accent_channel_green">Vert</string>
-    <string name="accent_channel_blue">Bleu</string>
+    <string name="accent_hue">Teinte</string>
+    <string name="accent_saturation">Saturation</string>
+    <string name="accent_brightness">Luminosité</string>
+    <string name="accent_saturation_brightness">Saturation et luminosité</string>
+    <string name="accent_hex">Hex</string>
+    <string name="accent_hex_invalid">Saisissez une couleur au format #RRGGBB.</string>
     <string name="accent_custom_adjusted">Ajustée en mode clair ou sombre pour que le texte reste lisible.</string>
     <string name="settings_app_icon">Icône de l’app</string>
     <string name="settings_language">Langue</string>

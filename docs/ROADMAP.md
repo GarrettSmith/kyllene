@@ -68,7 +68,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [ ] Chat bubble, tool card, approval card as design-system components (they live in `shared/ui` for now)
 - [x] Theme picker (system / light / dark) and pure black
 - [x] Accent color presets (Settings → Appearance → Accent): blue, violet, green, orange, pink and teal, each tuned for light, dark and pure black
-  - [x] Custom accent: red, green and blue sliders with a live preview, saved on Save as `#RRGGBB`; darkened for light and lightened for dark only as far as its text needs to read at 4.5:1
+  - [x] Custom accent: a saturation and brightness square, a hue strip and an editable `#RRGGBB` field (checked as it's typed; Save waits for a valid one), with hue, saturation and brightness sliders for the keyboard and screen readers and a live preview, saved on Save as `#RRGGBB`; darkened for light and lightened for dark only as far as its text needs to read at 4.5:1
 - [x] App icon (Settings → Appearance → App icon): the mark on each accent color, or over hearts, marks or chat bubbles
 - [x] Glow switch (Settings → Appearance): off, the colored glows go (the halo behind each screen, and the light under prompts, the app mark, Send, New chat, main buttons, live subagent cards, the voice screen, and the assistant edge's halo, which keeps its crisp line) and everything sits flat
 

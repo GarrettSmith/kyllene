@@ -53,9 +53,12 @@
     <string name="accent_teal">Türkiz</string>
     <string name="accent_custom">Egyéni</string>
     <string name="accent_custom_title">Egyéni kiemelőszín</string>
-    <string name="accent_channel_red">Piros</string>
-    <string name="accent_channel_green">Zöld</string>
-    <string name="accent_channel_blue">Kék</string>
+    <string name="accent_hue">Színárnyalat</string>
+    <string name="accent_saturation">Telítettség</string>
+    <string name="accent_brightness">Fényerő</string>
+    <string name="accent_saturation_brightness">Telítettség és fényerő</string>
+    <string name="accent_hex">Hex</string>
+    <string name="accent_hex_invalid">Adj meg egy színt #RRGGBB formában.</string>
     <string name="accent_custom_adjusted">Világos vagy sötét módban módosítva, hogy a szöveg olvasható maradjon.</string>
     <string name="settings_app_icon">Alkalmazásikon</string>
     <string name="settings_language">Nyelv</string>
