@@ -15,7 +15,18 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.hermeskotlin.core.cache.OfflineCache
+import dev.hermeskotlin.ui.sessions.OtherChat
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import dev.hermeskotlin.core.settings.ChatSwipeAction
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -445,6 +456,9 @@ fun ChatScreen(
     onNextChat: (() -> Boolean)? = null,
     /** The projects, profiles and gateways an empty new chat can start in instead, from its greeting. */
     greetingPlaces: GreetingPlaces? = null,
+    swipeEnabled: Boolean = false,
+    peekNextChat: (() -> OtherChat?)? = null,
+    onOpenNextChat: (OtherChat) -> Unit = {},
 ) {
     LaunchedEffect(target) { viewModel.open(target) }
     val transcript = viewModel.transcript.collectAsStateWithLifecycle().value
@@ -483,6 +497,7 @@ fun ChatScreen(
     LaunchedEffect(previewing) { if (previewing != null) railShown = true }
     // The chat's own width, not the window's: with the sidebar folded away there's room for the rail sooner.
     var paneWidth by remember { mutableStateOf(0.dp) }
+    var previewDockInset by remember { mutableStateOf(0.dp) }
     val wide = paneWidth >= RAIL_MIN_PANE
     val docked = previewing?.let { isDesktop && wide && it.kind != GatewayFileKind.Image } == true
     val railFile = previewing.takeIf { docked && railShown }
@@ -631,7 +646,73 @@ fun ChatScreen(
             { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
         }
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { paneWidth = with(density) { it.width.toDp() } }) {
+    val startNewChat = onNewChat.takeIf { target.storedSessionId != null || state.messages.isNotEmpty() }
+    val jumpToNextChat = onNextChat?.let { next -> { if (!next()) notice = nothingWaiting } }
+    val swipeAction = LocalAppSettings.current.chatSwipeLeft
+    val canSwipe = !isDesktop && swipeEnabled && !dialogOpen && when (swipeAction) {
+        ChatSwipeAction.NextUnread -> peekNextChat != null
+        ChatSwipeAction.NewChat -> startNewChat != null
+    }
+    val peekNext by rememberUpdatedState(peekNextChat)
+    val openNext by rememberUpdatedState(onOpenNextChat)
+    val newChat by rememberUpdatedState(startNewChat)
+    var preview by remember(target, swipeAction, canSwipe) { mutableStateOf<SwipePreview?>(null) }
+    var distance by remember(target, swipeAction, canSwipe) { mutableStateOf(0f) }
+    var settle by remember(target, swipeAction, canSwipe) { mutableStateOf<Boolean?>(null) }
+    val widthPx = with(density) { paneWidth.toPx() }
+    LaunchedEffect(target, swipeAction, canSwipe, settle) {
+        val commit = settle ?: return@LaunchedEffect
+        Animatable(distance).animateTo(if (commit) widthPx else 0f) { distance = value }
+        if (commit) {
+            when (val destination = preview) {
+                is SwipePreview.Next -> openNext(destination.chat)
+                SwipePreview.New -> newChat?.invoke()
+                null -> Unit
+            }
+            // The target change cancels this effect. Keep the preview covering the outgoing
+            // chat until then; the timeout only recovers if navigation never changes the target.
+            delay(1_000L)
+        }
+        distance = 0f
+        preview = null
+        settle = null
+    }
+    val swipe = if (canSwipe) Modifier.pointerInput(target, swipeAction) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.type != PointerType.Touch || settle != null) return@awaitEachGesture
+            val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                if (overSlop < 0f) {
+                    preview = when (swipeAction) {
+                        ChatSwipeAction.NextUnread -> peekNext?.invoke()?.let { SwipePreview.Next(it) }
+                        ChatSwipeAction.NewChat -> SwipePreview.New
+                    }
+                    if (preview != null) {
+                        distance = -overSlop
+                        change.consume()
+                    }
+                }
+            } ?: return@awaitEachGesture
+            var travel = distance
+            val released = horizontalDrag(start.id) { change ->
+                travel -= change.positionChange().x
+                distance = travel.coerceIn(0f, size.width.toFloat())
+                change.consume()
+            }
+            settle = released && shouldCommitChatSwipe(distance, size.width.toFloat())
+        }
+    } else Modifier
+    val wallpaper = rememberChatWallpaper()
+    Box(
+        Modifier.fillMaxSize().clipToBounds().chatBackdrop(wallpaper == null).then(swipe)
+            .onSizeChanged { paneWidth = with(density) { it.width.toDp() } },
+    ) {
+    preview?.let { destination ->
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = size.width - distance }.clearAndSetSemantics {}) {
+            ChatSwipePreview(destination, target, previewDockInset, connected)
+        }
+    }
+    Box(Modifier.fillMaxSize().graphicsLayer { translationX = -distance }) {
     CompositionLocalProvider(
         LocalModelPillBounds provides modelPillBounds,
         LocalAgentScreens provides rememberAgentScreenContext(),
@@ -639,12 +720,12 @@ fun ChatScreen(
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
         // A stored chat opened without its title (a branch, until its resume names it) isn't a new one.
-        title = target.bot?.label ?: state.title?.takeIf { it.isNotBlank() } ?: target.title
+        title = target.bot?.label ?: state.title?.takeIf { ownsTranscript && it.isNotBlank() } ?: target.title
             ?: stringResource(if (target.storedSessionId != null) Res.string.app_untitled_session else Res.string.chat_new_chat),
         titleFace = LocalBotFaces.current.let { faces ->
             faces.find(target.bot?.name)?.let { bot -> { BotAvatar(bot, faces.picture(bot), size = 22.dp) } }
         },
-        state = if (readPosition == null || !ownsTranscript) state.copy(historyLoaded = false) else state,
+        state = chatViewState(state, ownsTranscript, readPosition != null, target.storedSessionId == null),
         conversationKey = conversationKey,
         agentScreenChat = state.storedSessionId?.let {
             desktopAgentScreenChat(target.gateway.gatewayUrl.value, target.profile, it)
@@ -695,7 +776,7 @@ fun ChatScreen(
         } else null,
         onOpenSidebar = onOpenSidebar,
         // Already on an untouched new chat: nothing to start over from.
-        onNewChat = onNewChat.takeIf { target.storedSessionId != null || state.messages.isNotEmpty() },
+        onNewChat = startNewChat,
         onOpenMenu = onOpenMenu,
         onOpenModels = { modelsOpen = true },
         // A desktop has no camera, and its file dialog picks photos as well: + goes straight to it.
@@ -708,7 +789,8 @@ fun ChatScreen(
         // The same file again, after Ctrl+J put the rail away, still has to bring it back.
         onOpenFile = { previewing = it; railShown = true },
         onNotice = { notice = it },
-        wallpaper = rememberChatWallpaper(),
+        wallpaper = wallpaper,
+        showBackdrop = false,
         place = target.gateway.savedLabel(),
         profile = target.profile,
         // Only while nothing has been sent: a stored chat stays where it began.
@@ -718,7 +800,8 @@ fun ChatScreen(
         otherChatBanner = otherChatBanner,
         onOpenOtherChat = onOpenOtherChat,
         onDismissOtherChat = onDismissOtherChat,
-        onNextChat = onNextChat?.let { next -> { if (!next()) notice = nothingWaiting } },
+        onNextChat = jumpToNextChat,
+        onDockInset = { previewDockInset = it },
         focusComposer = focusComposer,
         keysEnabled = keysEnabled && !dialogOpen,
         attachmentPicker = attachmentPicker.takeIf { isDesktop },
@@ -731,6 +814,8 @@ fun ChatScreen(
         },
     )
     }
+    }
+
     }
 
     AttachSheet(visible = attachOpen, onDismiss = { attachOpen = false }, picker = attachmentPicker)
@@ -883,6 +968,7 @@ internal fun ChatView(
     onNotice: (String) -> Unit,
     /** The chat background from Settings, drawn behind the conversation (and frosted under the composer). */
     wallpaper: ImageBitmap? = null,
+    showBackdrop: Boolean = true,
     /** The gateway's name, said where Hermes runs: under the title and on the empty chat. */
     place: String? = null,
     /** The profile the chat runs in; null is the launch profile, shown as "default". */
@@ -896,6 +982,7 @@ internal fun ChatView(
     onOpenOtherChat: (OtherChatEvent) -> Unit = {},
     onDismissOtherChat: (OtherChatEvent) -> Unit = {},
     onNextChat: (() -> Unit)? = null,
+    onDockInset: (Dp) -> Unit = {},
     /** Goes up each time the composer should take the keyboard (a chat opened to type in). */
     focusComposer: Int = 0,
     /** The desktop's keys reach the chat; off while something covers it. */
@@ -913,8 +1000,7 @@ internal fun ChatView(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Theme[colors][background])
-            .then(if (wallpaper == null) Modifier.halo() else Modifier)
+            .then(if (showBackdrop) Modifier.chatBackdrop(wallpaper == null) else Modifier)
             .then(if (canAttach) Modifier.fileDrop(onHover = { dropping = it }) { attachmentPicker?.attachFiles(it) } else Modifier),
         contentAlignment = Alignment.TopCenter,
     ) {
@@ -978,7 +1064,8 @@ internal fun ChatView(
             )
             // The composer floats over the conversation, which scrolls on beneath it; its height pads the list.
             var dockHeight by remember { mutableIntStateOf(0) }
-            val dockInset = with(LocalDensity.current) { dockHeight.toDp() }
+            val dockDensity = LocalDensity.current
+            val dockInset = with(dockDensity) { dockHeight.toDp() }
             // A desktop's empty chat holds the composer up in the middle, under the greeting, as desktop chat apps
             // open; the first message sends it down to the foot. A phone keeps it under the thumb.
             var paneHeight by remember { mutableIntStateOf(0) }
@@ -1313,12 +1400,14 @@ internal fun ChatView(
                     if (isDesktop) reconnectBanner()
                     // A chat read from the device's copy says so, and how old it is, once the gateway is known to be away;
                     // while it's only being asked, the copy is replaced without a word.
-                    var lastSavedAt by remember { mutableStateOf(0L) }
-                    state.savedCopyAt?.let { lastSavedAt = it }
-                    val showSaved = state.savedCopyAt != null && state.messages.isNotEmpty() && (state.historyError != null || !connected)
-                    AnimatedVisibility(visible = showSaved, enter = fadeIn(), exit = fadeOut()) {
-                        // Offline, the reconnect banner offers the retry; connected, the transcript itself failed to load.
-                        SavedCopyPill(lastSavedAt, onRetry = if (connected) actions::retry else null)
+                    key(conversationKey) {
+                        var lastSavedAt by remember { mutableStateOf(0L) }
+                        state.savedCopyAt?.let { lastSavedAt = it }
+                        val showSaved = state.savedCopyAt != null && state.messages.isNotEmpty() && (state.historyError != null || !connected)
+                        AnimatedVisibility(visible = showSaved, enter = fadeIn(), exit = fadeOut()) {
+                            // Offline, the reconnect banner offers the retry; connected, the transcript itself failed to load.
+                            SavedCopyPill(lastSavedAt, onRetry = if (connected) actions::retry else null)
+                        }
                     }
                     AnimatedVisibility(visible = state.loadingOlder, enter = fadeIn(), exit = fadeOut()) {
                         StatusPill(stringResource(Res.string.chat_loading_older))
@@ -1329,7 +1418,10 @@ internal fun ChatView(
                         .then(if (isDesktop) Modifier.align(Alignment.TopCenter).offset { IntOffset(0, dockTop.roundToInt()) } else Modifier.align(Alignment.BottomCenter))
                         .widthIn(max = READING_WIDTH)
                         .fillMaxWidth()
-                        .onSizeChanged { dockHeight = it.height },
+                        .onSizeChanged {
+                            dockHeight = it.height
+                            onDockInset(with(dockDensity) { it.height.toDp() })
+                        },
                 ) {
                     Dock(
                         hazeState = hazeState,
@@ -1907,6 +1999,98 @@ internal fun BarButton(
  * An empty chat: the mark, a question in display type with one word in the accent, where Hermes runs, and
  * pills for the other ways to begin than typing.
  */
+@Composable
+private fun Modifier.chatBackdrop(glow: Boolean): Modifier =
+    background(Theme[colors][background]).then(if (glow) Modifier.halo() else Modifier)
+
+private sealed interface SwipePreview {
+    data class Next(val chat: OtherChat) : SwipePreview
+    data object New : SwipePreview
+}
+
+internal fun shouldCommitChatSwipe(distance: Float, width: Float): Boolean = width > 0 && distance >= width * 0.35f
+
+internal fun chatViewState(state: ChatState, ownsTranscript: Boolean, readPositionReady: Boolean, fresh: Boolean): ChatState {
+    // A fresh chat has no history to load. Don't show a spinner or retained data from the outgoing chat.
+    if (!ownsTranscript) return ChatState(historyLoaded = fresh)
+    if (fresh && state.storedSessionId == null) return if (state.historyLoaded) state else state.copy(historyLoaded = true)
+    return if (readPositionReady) state else state.copy(historyLoaded = false)
+}
+
+@Composable
+private fun ChatSwipePreview(destination: SwipePreview, target: ChatTarget, dockInset: Dp, connected: Boolean) {
+    val next = (destination as? SwipePreview.Next)?.chat
+    val cache = koinInject<OfflineCache>()
+    val lines by produceState(emptyList<String>(), destination, target) {
+        if (next != null) {
+            // Reading this device's copy does not open a session or acknowledge messages.
+            value = cache.savedTranscript(target.gateway.gatewayUrl, next.bot ?: target.rememberedIn, next.id)
+                ?.rows?.asReversed()?.asSequence()
+                ?.filter { it.role == "assistant" || it.role == "user" }
+                ?.map { it.text }
+                ?.filter { it.isNotBlank() }
+                ?.take(3)?.toList()?.asReversed().orEmpty()
+        }
+    }
+    Column(
+        Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .imePadding(),
+    ) {
+        TopBar(
+            title = next?.title ?: stringResource(Res.string.chat_new_chat),
+            titleFace = null,
+            status = null,
+            onOpenSidebar = {},
+            onNewChat = null,
+            onOpenMenu = null,
+        )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.fillMaxSize().padding(bottom = dockInset).clipToBounds()) {
+                if (next == null) {
+                    Greeting({}, {}, {}, connected, DictationState(), true, target.gateway.savedLabel(), target.rememberedIn)
+                } else {
+                    Column(Modifier.padding(24.dp)) {
+                        lines.forEach { line ->
+                            Text(line, modifier = Modifier.padding(bottom = 16.dp), color = Theme[colors][textColor], maxLines = 4)
+                        }
+                    }
+                }
+            }
+            Box(Modifier.align(Alignment.BottomCenter)) {
+                SwipeComposerPreview(
+                    placeholder = stringResource(if (next == null) NEW_CHAT_PROMPTS.first() else FOLLOW_UP_PROMPTS.first()),
+                    connected = connected,
+                )
+            }
+        }
+    }
+}
+
+/** A visual-only composer: no second input field, draft, or focus target. */
+@Composable
+private fun SwipeComposerPreview(placeholder: String, connected: Boolean) {
+    val shape = RoundedCornerShape(Theme[radii][radiusXLarge])
+    Column(
+        Modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
+            .dropShadow(shape, DockShadow)
+            .background(Theme[colors][surface], shape)
+            .border(1.dp, Theme[colors][stroke], shape)
+            .padding(start = 4.dp, end = 6.dp, top = 14.dp, bottom = 6.dp),
+    ) {
+        Text(placeholder, Modifier.heightIn(min = 28.dp).padding(horizontal = 12.dp), color = Theme[colors][textTertiary], style = Theme[typography][body])
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            AttachButton(onClick = {}, enabled = true)
+            Spacer(Modifier.weight(1f))
+            val dictation = DictationState()
+            if (showMic(dictation)) Snug { DictationButton(dictation, onClick = {}, enabled = connected) }
+            if (hasSpeechPlayback) Snug { VoiceChatButton(onClick = {}, enabled = connected) }
+            Snug { SendButton(SendIcon.Send, onClick = {}, enabled = false) }
+        }
+    }
+}
+
 @Composable
 private fun Greeting(
     onAttach: () -> Unit,

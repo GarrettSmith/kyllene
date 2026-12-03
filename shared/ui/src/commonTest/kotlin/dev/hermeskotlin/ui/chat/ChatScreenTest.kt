@@ -1,15 +1,33 @@
 package dev.hermeskotlin.ui.chat
 
 import androidx.compose.ui.unit.IntSize
+import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.ui.resources.*
 import dev.hermeskotlin.ui.voice.DictationState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 /** The small decisions [ChatScreen] makes: what the dictate button says, how the list follows, the link line. */
 class ChatScreenTest {
+    @Test
+    fun newChatShowsGreetingWhileTheOldTranscriptIsStillBound() {
+        val old = ChatState(storedSessionId = "old", title = "Old chat", savedCopyAt = 1L, historyLoaded = true)
+        assertEquals(ChatState(historyLoaded = true), chatViewState(old, false, false, true))
+        assertEquals(ChatState(historyLoaded = true), chatViewState(ChatState(), true, false, true))
+        assertEquals(ChatState(), chatViewState(old, false, false, false))
+        assertEquals(old.copy(historyLoaded = false), chatViewState(old, true, false, false))
+    }
+    @Test
+    fun swipeUsesReleasePositionAfterReversing() {
+        assertTrue(shouldCommitChatSwipe(180f, 400f))
+        assertFalse(shouldCommitChatSwipe(100f, 400f))
+        assertFalse(shouldCommitChatSwipe(0f, 0f))
+    }
+
 
     @Test
     fun theDictateLabelFollowsTheDictation() {

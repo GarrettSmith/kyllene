@@ -155,6 +155,7 @@ import dev.hermeskotlin.core.phone.enabledPhoneTools
 import dev.hermeskotlin.core.plugins.NextPromptApi
 import dev.hermeskotlin.core.push.PushStatus
 import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.core.settings.ChatSwipeAction
 import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.settings.TextSize
@@ -935,6 +936,19 @@ internal fun SettingsView(
                         onCheckedChange = { on -> onUpdate { it.copy(otherChatsAlerts = on) } },
                         icon = Lucide.PanelLeft,
                     )
+                    if (!isDesktop) {
+                        Divider()
+                        Field(stringResource(Res.string.settings_chat_swipe_left)) {
+                            val nextUnread = stringResource(Res.string.settings_chat_swipe_next_unread)
+                            val newChat = stringResource(Res.string.chat_new_chat)
+                            SegmentedControl(
+                                options = ChatSwipeAction.entries,
+                                selected = settings.chatSwipeLeft,
+                                onSelect = { action -> onUpdate { it.copy(chatSwipeLeft = action) } },
+                                optionLabel = { if (it == ChatSwipeAction.NextUnread) nextUnread else newChat },
+                            )
+                        }
+                    }
                     // What the alerts do, only while they're on.
                     if (settings.otherChatsAlerts) {
                         Divider()
