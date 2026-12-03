@@ -51,6 +51,12 @@
     <string name="accent_orange">橙色</string>
     <string name="accent_pink">粉色</string>
     <string name="accent_teal">青色</string>
+    <string name="accent_custom">自定义</string>
+    <string name="accent_custom_title">自定义强调色</string>
+    <string name="accent_channel_red">红</string>
+    <string name="accent_channel_green">绿</string>
+    <string name="accent_channel_blue">蓝</string>
+    <string name="accent_custom_adjusted">已在浅色或深色模式下调整，以保证文字清晰可读。</string>
     <string name="settings_app_icon">应用图标</string>
     <string name="settings_language">语言</string>
     <string name="settings_language_system">系统默认</string>

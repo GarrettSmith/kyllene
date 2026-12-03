@@ -51,6 +51,12 @@
     <string name="accent_orange">Narancs</string>
     <string name="accent_pink">Rózsaszín</string>
     <string name="accent_teal">Türkiz</string>
+    <string name="accent_custom">Egyéni</string>
+    <string name="accent_custom_title">Egyéni kiemelőszín</string>
+    <string name="accent_channel_red">Piros</string>
+    <string name="accent_channel_green">Zöld</string>
+    <string name="accent_channel_blue">Kék</string>
+    <string name="accent_custom_adjusted">Világos vagy sötét módban módosítva, hogy a szöveg olvasható maradjon.</string>
     <string name="settings_app_icon">Alkalmazásikon</string>
     <string name="settings_language">Nyelv</string>
     <string name="settings_language_system">Rendszer alapértelmezése</string>

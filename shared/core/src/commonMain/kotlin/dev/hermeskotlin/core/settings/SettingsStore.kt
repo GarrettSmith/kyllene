@@ -69,8 +69,9 @@ data class AppSettings(
     /** Dark mode uses true black backgrounds (OLED). */
     val pureBlack: Boolean = false,
     /**
-     * The accent preset's name (the design system's `AccentPalette`). A string, not an enum, so a preset that a
-     * newer version added reads as the default here instead of making the whole stored settings unreadable.
+     * The accent preset's name (the design system's `AccentPalette`), or a custom colour as `#RRGGBB`. A string, not
+     * an enum, so a preset that a newer version added reads as the default here instead of making the whole stored
+     * settings unreadable.
      */
     val accent: String = DEFAULT_ACCENT,
     /**

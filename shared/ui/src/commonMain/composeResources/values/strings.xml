@@ -51,6 +51,12 @@
     <string name="accent_orange">Orange</string>
     <string name="accent_pink">Pink</string>
     <string name="accent_teal">Teal</string>
+    <string name="accent_custom">Custom</string>
+    <string name="accent_custom_title">Custom accent</string>
+    <string name="accent_channel_red">Red</string>
+    <string name="accent_channel_green">Green</string>
+    <string name="accent_channel_blue">Blue</string>
+    <string name="accent_custom_adjusted">Adjusted in light or dark mode so text stays readable.</string>
     <string name="settings_app_icon">App icon</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_system">System default</string>

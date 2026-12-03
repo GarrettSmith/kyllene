@@ -51,6 +51,12 @@
     <string name="accent_orange">Orange</string>
     <string name="accent_pink">Pink</string>
     <string name="accent_teal">Türkis</string>
+    <string name="accent_custom">Eigene</string>
+    <string name="accent_custom_title">Eigene Akzentfarbe</string>
+    <string name="accent_channel_red">Rot</string>
+    <string name="accent_channel_green">Grün</string>
+    <string name="accent_channel_blue">Blau</string>
+    <string name="accent_custom_adjusted">Im hellen oder dunklen Modus angepasst, damit Text lesbar bleibt.</string>
     <string name="settings_app_icon">App-Symbol</string>
     <string name="settings_language">Sprache</string>
     <string name="settings_language_system">Systemstandard</string>
