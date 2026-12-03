@@ -136,6 +136,7 @@ import com.composables.icons.lucide.Folder
 import com.composables.icons.lucide.MessagesSquare
 import com.composables.icons.lucide.Moon
 import com.composables.icons.lucide.Phone
+import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Send
 import com.composables.icons.lucide.ShieldAlert
@@ -215,6 +216,9 @@ import dev.hermeskotlin.ui.keysLabel
 import dev.hermeskotlin.ui.QuickEntryHotkey
 import dev.hermeskotlin.ui.Shortcut
 import dev.hermeskotlin.ui.zoomAfter
+import dev.hermeskotlin.ui.resolveAccentPalette
+import dev.hermeskotlin.ui.systemAccentPaletteOrNull
+import dev.hermeskotlin.ui.SYSTEM_ACCENT_SETTING
 import com.composables.icons.lucide.AppWindow
 import com.composables.icons.lucide.Keyboard
 import dev.hermeskotlin.ui.chat.AppMark
@@ -547,8 +551,9 @@ internal fun SettingsView(
                     Divider()
                     Field(stringResource(Res.string.settings_accent), detail = stringResource(Res.string.settings_accent_detail)) {
                         AccentPicker(
-                            selected = AccentPalette.named(settings.accent),
-                            onSelect = { palette -> onUpdate { it.copy(accent = palette.name) } },
+                            selected = resolveAccentPalette(settings.accent),
+                            selectedName = settings.accent,
+                            onSelect = { name -> onUpdate { it.copy(accent = name) } },
                         )
                     }
                     Divider()
@@ -1491,19 +1496,23 @@ internal fun IconTile(icon: ImageVector) {
  * wraps.
  */
 @Composable
-private fun AccentPicker(selected: AccentPalette, onSelect: (AccentPalette) -> Unit) {
+private fun AccentPicker(selected: AccentPalette, selectedName: String, onSelect: (String) -> Unit) {
     val dark = Theme[colors][background].luminance() < 0.5f
     var customizing by remember { mutableStateOf(false) }
     FlowRow(Modifier.selectableGroup()) {
         AccentPalette.all.forEach { palette ->
             // A colour's name, tooltip and all, in the app's language.
-            AccentSwatch(accentName(palette), if (dark) palette.dark.accent else palette.light.accent, palette == selected) { onSelect(palette) }
+            AccentSwatch(accentName(palette), if (dark) palette.dark.accent else palette.light.accent, palette == selected && selectedName != SYSTEM_ACCENT_SETTING) { onSelect(palette.name) }
         }
+        val system = systemAccentPaletteOrNull()
+        if (system != null) AccentSwatch(stringResource(Res.string.accent_system), if (dark) system.dark.accent else system.light.accent, selectedName == SYSTEM_ACCENT_SETTING, swatchIcon = Lucide.Phone, showLabel = true) { onSelect(SYSTEM_ACCENT_SETTING) }
         val custom = selected.takeIf { it.seed != null }
         AccentSwatch(
             stringResource(Res.string.accent_custom),
             custom?.let { if (dark) it.dark.accent else it.light.accent },
             selected = custom != null,
+            swatchIcon = Lucide.Pencil,
+            showLabel = true,
         ) { customizing = true }
     }
     CustomAccentDialog(
@@ -1513,38 +1522,47 @@ private fun AccentPicker(selected: AccentPalette, onSelect: (AccentPalette) -> U
         onDismiss = { customizing = false },
         onSave = { palette ->
             customizing = false
-            onSelect(palette)
+            onSelect(palette.name)
         },
     )
 }
 
-/** An accent picker's swatch; a null [color] draws an empty ring with a plus, for a custom colour not yet picked. */
+/** An accent picker's swatch; a null [color] draws an unfilled swatch, for a custom colour not yet picked. */
 @Composable
-private fun AccentSwatch(name: String, color: Color?, selected: Boolean, onClick: () -> Unit) {
+private fun AccentSwatch(name: String, color: Color?, selected: Boolean, swatchIcon: ImageVector? = null, showLabel: Boolean = false, onClick: () -> Unit) {
     // A colour's name, for a pointer that rests on it.
     Tooltip(name) {
-        Box(
-            Modifier
-                .size(MinTouchTarget)
-                .clip(CircleShape)
-                .handCursor()
-                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-                .semantics { contentDescription = name },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (color == null) {
-                Box(Modifier.size(30.dp).border(2.dp, Theme[colors][textMuted], CircleShape), contentAlignment = Alignment.Center) {
-                    UnstyledIcon(Lucide.Plus, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(15.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier
+                    .size(MinTouchTarget)
+                    .clip(CircleShape)
+                    .handCursor()
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                    .semantics { contentDescription = name },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (color == null) {
+                    Box(Modifier.size(30.dp).border(2.dp, Theme[colors][textMuted], CircleShape), contentAlignment = Alignment.Center) {
+                        UnstyledIcon(swatchIcon ?: Lucide.Plus, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(15.dp))
+                    }
+                } else {
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .border(2.dp, if (selected) color else Color.Transparent, CircleShape)
+                            .padding(4.dp)
+                            .background(color, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        swatchIcon?.let { icon ->
+                            val iconColor = if (color.luminance() > 0.179f) Color.Black else Color.White
+                            UnstyledIcon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(14.dp))
+                        }
+                    }
                 }
-            } else {
-                Box(
-                    Modifier
-                        .size(38.dp)
-                        .border(2.dp, if (selected) color else Color.Transparent, CircleShape)
-                        .padding(4.dp)
-                        .background(color, CircleShape),
-                )
             }
+            if (showLabel) Text(name, style = Theme[typography][label], color = Theme[colors][textSecondary], maxLines = 1)
         }
     }
 }

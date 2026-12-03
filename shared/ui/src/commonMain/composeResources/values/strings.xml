@@ -46,6 +46,7 @@
     <string name="settings_accent">Accent</string>
     <string name="settings_accent_detail">Buttons, links and your own messages.</string>
     <string name="accent_blue">Blue</string>
+    <string name="accent_system">System</string>
     <string name="accent_violet">Violet</string>
     <string name="accent_green">Green</string>
     <string name="accent_orange">Orange</string>

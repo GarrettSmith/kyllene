@@ -173,7 +173,7 @@ fun App(
     val dark = isDark(settings)
     LaunchedEffect(dark) { onDarkTheme(dark) }
     val density = LocalDensity.current
-    val palette = AccentPalette.named(settings.accent)
+    val palette = resolveAccentPalette(settings.accent)
     // The desktop's zoom (Ctrl+= and Ctrl+-), saved with the settings.
     ShortcutHandler { shortcut ->
         val zoom = zoomAfter(shortcut, settings.zoom) ?: return@ShortcutHandler false
@@ -286,7 +286,7 @@ private fun schemeFor(settings: AppSettings, dark: Boolean): ColorScheme = when 
 @Composable
 fun HeraldTheme(content: @Composable () -> Unit) {
     val settings = koinInject<SettingsStore>().settings.collectAsStateWithLifecycle().value ?: return
-    val palette = AccentPalette.named(settings.accent)
+    val palette = resolveAccentPalette(settings.accent)
     val density = LocalDensity.current
     // Each window's own count of its open dialogs.
     val modals = remember { OpenModals() }
