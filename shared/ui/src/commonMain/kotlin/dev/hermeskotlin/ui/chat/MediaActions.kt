@@ -22,6 +22,18 @@ interface MediaActions {
         share(bytes, name)
         return null
     }
+
+    /**
+     * Puts the picture's own file on the clipboard, not its address or the preview drawn from it. Returns a
+     * sentence for the caller to show, or null when the system confirms the copy itself.
+     */
+    suspend fun copyImage(bytes: ByteArray, name: String): String?
+
+    /**
+     * Shows what an action the user asked for came to the platform's own way (a toast on Android); false where
+     * the caller shows it itself.
+     */
+    fun announce(text: String): Boolean = false
 }
 
 /** What a save said, and whether the file was written. */

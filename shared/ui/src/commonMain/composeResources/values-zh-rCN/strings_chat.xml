@@ -645,4 +645,6 @@
     <string name="chat_usage_subscription_percent">剩余 %1$s% · 已用 %2$s%</string>
     <string name="chat_usage_subscription_cached">订阅用量</string>
     <string name="chat_usage_subscription_account">账户 %1$s</string>
+    <string name="chat_copy_image">复制图片</string>
+    <string name="chat_copy_image_failed">无法将图片复制到剪贴板。</string>
 </resources>

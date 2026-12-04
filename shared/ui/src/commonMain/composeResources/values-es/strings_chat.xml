@@ -662,4 +662,6 @@
     <string name="chat_usage_subscription_percent">%1$s% restante · %2$s% usado</string>
     <string name="chat_usage_subscription_cached">Uso de la suscripción</string>
     <string name="chat_usage_subscription_account">Cuenta %1$s</string>
+    <string name="chat_copy_image">Copiar imagen</string>
+    <string name="chat_copy_image_failed">No se pudo copiar la imagen al portapapeles.</string>
 </resources>

@@ -662,4 +662,6 @@
     <string name="chat_usage_subscription_percent">%1$s% verbleibend · %2$s% verbraucht</string>
     <string name="chat_usage_subscription_cached">Abonnementnutzung</string>
     <string name="chat_usage_subscription_account">Konto %1$s</string>
+    <string name="chat_copy_image">Bild kopieren</string>
+    <string name="chat_copy_image_failed">Das Bild konnte nicht in die Zwischenablage kopiert werden.</string>
 </resources>
