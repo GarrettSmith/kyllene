@@ -541,7 +541,7 @@ internal fun SettingsView(
                             optionLabel = { themeLabels.getValue(it) },
                             optionIcon = {
                                 when (it) {
-                                    ThemeMode.System -> if (isDesktop) Lucide.Monitor else Lucide.Smartphone
+                                    ThemeMode.System -> systemAppearanceIcon
                                     ThemeMode.Light -> Lucide.Sun
                                     ThemeMode.Dark -> Lucide.Moon
                                 }
@@ -1510,7 +1510,7 @@ internal fun AccentPicker(
     var customizing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val system = systemPaletteOverride ?: systemAccentPaletteOrNull()
-        if (system != null) AccentSwatch(stringResource(Res.string.accent_system), if (dark) system.dark.accent else system.light.accent, selected = selectedName == SYSTEM_ACCENT_SETTING, swatchIcon = Lucide.Phone, showLabel = true, labelPadding = true) { onSelect(SYSTEM_ACCENT_SETTING) }
+        if (system != null) AccentSwatch(stringResource(Res.string.accent_system), if (dark) system.dark.accent else system.light.accent, selected = selectedName == SYSTEM_ACCENT_SETTING, swatchIcon = systemAppearanceIcon, showLabel = true, labelPadding = true) { onSelect(SYSTEM_ACCENT_SETTING) }
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
             AccentPalette.all.forEach { palette ->
                 AccentSwatch(accentName(palette), if (dark) palette.dark.accent else palette.light.accent, selectedName == palette.name) { onSelect(palette.name) }
@@ -1537,6 +1537,8 @@ internal fun AccentPicker(
         },
     )
 }
+
+private val systemAppearanceIcon get() = if (isDesktop) Lucide.Monitor else Lucide.Smartphone
 
 /** An accent picker's swatch; a null [color] draws an unfilled swatch, for a custom colour not yet picked. */
 @Composable
