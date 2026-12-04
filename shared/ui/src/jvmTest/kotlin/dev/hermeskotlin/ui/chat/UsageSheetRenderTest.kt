@@ -20,7 +20,7 @@ import javax.imageio.ImageIO
 import kotlin.test.Test
 
 @OptIn(ExperimentalTestApi::class)
-class UsageSheetTest {
+class UsageSheetRenderTest {
     @Test
     fun unknownProviderUsesGatewayNameAndMissingNameUsesSlug() = runDesktopComposeUiTest(width = 500, height = 780) {
         val wire = """{"providers":[
