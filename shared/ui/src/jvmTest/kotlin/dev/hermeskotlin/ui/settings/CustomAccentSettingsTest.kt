@@ -88,8 +88,7 @@ class CustomAccentSettingsTest {
     @Test
     fun itOpensOnTheAccentInUseWithoutSavingAnything() = runComposeUiTest {
         val settings = showSettings()
-        // The label is visible independently of the swatch's accessible radio name.
-        onNodeWithText("Custom").assertExists()
+        onNodeWithText("Custom").assertDoesNotExist()
         onNodeWithContentDescription("Custom").assertIsNotSelected()
         openCustom()
         // Herald blue, #2F6BF5: hue 222°, saturation 81%, brightness 96%.

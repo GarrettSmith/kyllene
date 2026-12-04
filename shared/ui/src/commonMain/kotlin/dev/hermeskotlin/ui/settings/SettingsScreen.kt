@@ -1517,7 +1517,7 @@ internal fun AccentPicker(
     var customizing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val system = systemPaletteOverride ?: systemAccentPaletteOrNull()
-        if (system != null) AccentSwatch(stringResource(Res.string.accent_system), if (dark) system.dark.accent else system.light.accent, selected = selectedName == SYSTEM_ACCENT_SETTING, swatchIcon = systemAppearanceIcon, showLabel = true, labelPadding = true) { onSelect(SYSTEM_ACCENT_SETTING) }
+        if (system != null) AccentSwatch(stringResource(Res.string.accent_system), if (dark) system.dark.accent else system.light.accent, selected = selectedName == SYSTEM_ACCENT_SETTING, swatchIcon = systemAppearanceIcon) { onSelect(SYSTEM_ACCENT_SETTING) }
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
             AccentPalette.all.forEach { palette ->
                 AccentSwatch(accentName(palette), if (dark) palette.dark.accent else palette.light.accent, selectedName == palette.name) { onSelect(palette.name) }
@@ -1529,8 +1529,7 @@ internal fun AccentPicker(
             custom?.let { if (dark) it.dark.accent else it.light.accent },
             selected = custom != null && selectedName == custom.name,
             swatchIcon = Lucide.Pencil,
-            showLabel = true,
-            labelPadding = true,
+
         ) { customizing = true }
     }
     CustomAccentDialog(
@@ -1549,7 +1548,7 @@ private val systemAppearanceIcon get() = if (isDesktop) Lucide.Monitor else Luci
 
 /** An accent picker's swatch; a null [color] draws an unfilled swatch, for a custom colour not yet picked. */
 @Composable
-internal fun AccentSwatch(name: String, color: Color?, selected: Boolean, swatchIcon: ImageVector? = null, showLabel: Boolean = false, labelPadding: Boolean = false, onClick: () -> Unit) {
+internal fun AccentSwatch(name: String, color: Color?, selected: Boolean, swatchIcon: ImageVector? = null, onClick: () -> Unit) {
     // A colour's name, for a pointer that rests on it.
     Tooltip(name) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1581,7 +1580,7 @@ internal fun AccentSwatch(name: String, color: Color?, selected: Boolean, swatch
                     }
                 }
             }
-            if (showLabel) Text(name, modifier = Modifier.padding(horizontal = if (labelPadding) 4.dp else 0.dp), style = Theme[typography][label], color = Theme[colors][textSecondary], maxLines = 1, singleLine = true)
+
         }
     }
 }
