@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -61,8 +60,6 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.composables.icons.lucide.Copy
@@ -72,8 +69,9 @@ import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.ImageOff
 import com.composables.icons.lucide.Lucide
 import dev.hermeskotlin.ui.shareIcon
+import dev.hermeskotlin.ui.sessions.RowContextMenu
+import dev.hermeskotlin.ui.sessions.RowMenuItem
 import com.composables.icons.lucide.X
-import com.composeunstyled.AnchorAlignment
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
@@ -82,9 +80,7 @@ import dev.hermeskotlin.core.media.MediaType
 import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
-import dev.hermeskotlin.designsystem.components.DropdownMenu
 import dev.hermeskotlin.designsystem.components.IconButton
-import dev.hermeskotlin.designsystem.components.MenuAction
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.label
@@ -99,7 +95,6 @@ import dev.hermeskotlin.designsystem.typography
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.roundToInt
 
 /** Loads a picture or file the chat shows by source (see `ChatViewModel.loadMedia`); null when unavailable. */
 internal val LocalMediaLoader = staticCompositionLocalOf<suspend (String) -> ByteArray?> { { null } }
@@ -191,63 +186,57 @@ private fun ReplyImage(item: ReplyMedia) {
     val scope = rememberCoroutineScope()
     val copyLabel = stringResource(Res.string.chat_copy_image)
     var menuOpen by remember(item.source) { mutableStateOf(false) }
-    DropdownMenu(
-        expanded = menuOpen,
-        onExpandedChange = { menuOpen = it },
-        items = {
-            MenuAction(copyLabel, Lucide.Copy, onClick = {
-                menuOpen = false
-                bytes?.let { original -> scope.launch { actions.copyPicture(original, item.name, notify) } }
-            })
-        },
-    ) {
-        Box(
-            Modifier
-                .widthIn(max = 420.dp)
-                .fillMaxWidth()
-                .clip(shape)
-                .border(1.dp, Theme[colors][stroke], shape)
-                .background(Theme[colors][surface])
-                .handCursor(painter != null || failed)
-                .combinedClickable(
-                    enabled = painter != null || failed,
-                    onLongClickLabel = copyLabel,
-                    // Only a picture that's showing has a menu; a long press on a failed card does nothing.
-                    onLongClick = if (painter != null) {
-                        {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menuOpen = true
-                        }
-                    } else null,
-                ) {
-                    if (painter != null) open(ViewerImage(item.name, source = item.source)) else attempt++
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                painter != null -> {
-                    val size = painter.intrinsicSize
-                    val ratio = if (size.isSpecified && size.width > 0f && size.height > 0f) size.width / size.height else 1f
-                    Image(
-                        painter = painter,
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(ratio).heightIn(max = 480.dp),
-                    )
-                }
-                failed || picture?.decoding == false -> Row(
-                    Modifier.padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    UnstyledIcon(Lucide.ImageOff, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
-                    Column {
-                        Text(stringResource(Res.string.chat_load_failed_named, item.name), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
-                        if (failed) Text(stringResource(if (isDesktop) Res.string.chat_retry_click else Res.string.chat_retry_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+    RowContextMenu(menuOpen, onDismiss = { menuOpen = false }) {
+        listOf(RowMenuItem(copyLabel, Lucide.Copy) {
+            bytes?.let { original -> scope.launch { actions.copyPicture(original, item.name, notify) } }
+        })
+    }
+    Box(
+        Modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .border(1.dp, Theme[colors][stroke], shape)
+            .background(Theme[colors][surface])
+            .handCursor(painter != null || failed)
+            .combinedClickable(
+                enabled = painter != null || failed,
+                onLongClickLabel = copyLabel,
+                // Only a picture that's showing has a menu; a long press on a failed card does nothing.
+                onLongClick = if (painter != null) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
                     }
-                }
-                else -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { Spinner() }
+                } else null,
+            ) {
+                if (painter != null) open(ViewerImage(item.name, source = item.source)) else attempt++
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            painter != null -> {
+                val size = painter.intrinsicSize
+                val ratio = if (size.isSpecified && size.width > 0f && size.height > 0f) size.width / size.height else 1f
+                Image(
+                    painter = painter,
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(ratio).heightIn(max = 480.dp),
+                )
             }
+            failed || picture?.decoding == false -> Row(
+                Modifier.padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                UnstyledIcon(Lucide.ImageOff, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
+                Column {
+                    Text(stringResource(Res.string.chat_load_failed_named, item.name), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
+                    if (failed) Text(stringResource(if (isDesktop) Res.string.chat_retry_click else Res.string.chat_retry_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+                }
+            }
+            else -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { Spinner() }
         }
     }
 }
@@ -367,8 +356,7 @@ internal fun ImageViewer(image: ViewerImage, onDismiss: () -> Unit) = key(image)
             notice = null
         }
     }
-    // Where a long press opened the picture's menu, and the size of the area it was in.
-    var menuAt by remember(image) { mutableStateOf<Pair<Offset, IntSize>?>(null) }
+    var menuOpen by remember(image) { mutableStateOf(false) }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val transform = rememberTransformableState { zoom, pan, _ ->
@@ -389,7 +377,7 @@ internal fun ImageViewer(image: ViewerImage, onDismiss: () -> Unit) = key(image)
                         .fillMaxSize()
                         .semantics {
                             onLongClick(copyLabel) {
-                                menuAt = Offset.Zero to IntSize.Zero
+                                menuOpen = true
                                 true
                             }
                         }
@@ -401,29 +389,17 @@ internal fun ImageViewer(image: ViewerImage, onDismiss: () -> Unit) = key(image)
                                 },
                                 onLongPress = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    menuAt = it to size
+                                    menuOpen = true
                                 },
                             )
                         }
                         .transformable(transform)
                         .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
                 )
-                menuAt?.let { (at, area) ->
-                    val ready = bytes
-                    // Opens at the finger, toward the middle of the screen, so it's never pushed off an edge.
-                    DropdownMenu(
-                        expanded = true,
-                        onExpandedChange = { if (!it) menuAt = null },
-                        modifier = Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) },
-                        above = at.y > area.height / 2,
-                        alignment = if (at.x < area.width / 2) AnchorAlignment.Start else AnchorAlignment.End,
-                        items = {
-                            MenuAction(copyLabel, Lucide.Copy, onClick = {
-                                menuAt = null
-                                ready?.let { original -> scope.launch { actions.copyPicture(original, image.name) { notice = it } } }
-                            })
-                        },
-                    ) { Box(Modifier.size(1.dp)) }
+                RowContextMenu(menuOpen, onDismiss = { menuOpen = false }) {
+                    listOf(RowMenuItem(copyLabel, Lucide.Copy) {
+                        bytes?.let { original -> scope.launch { actions.copyPicture(original, image.name) { notice = it } } }
+                    })
                 }
             } else {
                 Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
