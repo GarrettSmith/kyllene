@@ -12,11 +12,26 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.HermesTheme
+import dev.hermeskotlin.ui.DesktopSystemAccent
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class AccentPickerSelectionTest {
+    @Test
+    fun unavailableDesktopSystemAccentHidesTheChoice() = runComposeUiTest {
+        DesktopSystemAccent.publish(null)
+        setContent {
+            HermesTheme {
+                androidx.compose.foundation.layout.Box(Modifier.width(360.dp)) {
+                    AccentPicker(AccentPalette.Blue, "System", {})
+                }
+            }
+        }
+
+        onNodeWithContentDescription("System").assertDoesNotExist()
+    }
+
     @Test
     fun identicalSystemAndCustomColorsSelectOnlyTheStoredIdentityAndFitAt360Dp() = runComposeUiTest {
         val custom = AccentPalette.custom(Color(0xFF2F6BF5))
