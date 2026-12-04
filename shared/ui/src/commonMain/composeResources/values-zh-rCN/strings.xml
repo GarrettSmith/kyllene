@@ -46,6 +46,7 @@
     <string name="settings_accent">强调色</string>
     <string name="settings_accent_detail">按钮、链接和你自己发的消息。</string>
     <string name="accent_blue">蓝色</string>
+    <string name="accent_system">系统</string>
     <string name="accent_violet">紫色</string>
     <string name="accent_green">绿色</string>
     <string name="accent_orange">橙色</string>
@@ -327,4 +328,7 @@
     <string name="settings_notifications_anywhere_desktop_detail">即使不在网关所在的网络中，也能收到机器人的消息，经 ntfy.sh 端到端加密传送。会在网关上安装 herald-push 插件。Kyllene 运行时可以接收消息。</string>
     <string name="settings_live_updates">实时更新</string>
     <string name="settings_live_updates_detail">在 Android 16 或更高版本的锁定屏幕上显示正在运行的聊天和请求。需要启用随处通知。</string>
+    <string name="settings_chat_swipe_left">在聊天中向左滑动</string>
+    <string name="settings_chat_swipe_next_unread">下一个未读聊天</string>
+    <string name="settings_chat_swipe_do_nothing">不执行操作</string>
 </resources>

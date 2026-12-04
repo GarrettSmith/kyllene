@@ -46,6 +46,7 @@
     <string name="settings_accent">Kiemelőszín</string>
     <string name="settings_accent_detail">Gombok, hivatkozások és a saját üzeneteid.</string>
     <string name="accent_blue">Kék</string>
+    <string name="accent_system">Rendszer</string>
     <string name="accent_violet">Lila</string>
     <string name="accent_green">Zöld</string>
     <string name="accent_orange">Narancs</string>
@@ -329,4 +330,7 @@
     <string name="settings_notifications_anywhere_desktop_detail">Értesülj a botjaidról a Gateway hálózatán kívül is, végpontok közötti titkosítással az ntfy.sh-n keresztül. Telepíti a herald-push bővítményt a Gateway-re. Az üzenetek addig érkeznek meg, amíg a Kyllene fut.</string>
     <string name="settings_live_updates">Élő frissítések</string>
     <string name="settings_live_updates_detail">Az aktív beszélgetések és kérések megjelenítése a zárolási képernyőn Android 16-tól. Az Értesítések bárhol bekapcsolása szükséges.</string>
+    <string name="settings_chat_swipe_left">Balra húzás a csevegésben</string>
+    <string name="settings_chat_swipe_next_unread">Következő olvasatlan csevegés</string>
+    <string name="settings_chat_swipe_do_nothing">Ne csinálj semmit</string>
 </resources>

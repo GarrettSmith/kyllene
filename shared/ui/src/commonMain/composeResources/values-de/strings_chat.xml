@@ -9,6 +9,7 @@
     <string name="chat_save_named">%1$s speichern</string>
     <string name="chat_share">Teilen</string>
     <string name="chat_share_named">Teilen: %1$s</string>
+    <string name="chat_media_actions">Aktionen für %1$s</string>
     <string name="chat_open_in_app">In App öffnen</string>
     <string name="chat_open_in_app_named">In App öffnen: %1$s</string>
     <string name="chat_stop">Stoppen</string>
@@ -48,6 +49,9 @@
     <string name="chat_media_own_network">Nicht abgespielt: Der Link führt in dein eigenes Netzwerk.</string>
     <string name="chat_media_pause_named">%1$s pausieren</string>
     <string name="chat_media_play_in_window">In einem Fenster abspielen</string>
+    <string name="chat_media_exit_full_screen">Vollbildmodus beenden</string>
+    <string name="chat_media_zoom_in">Vergrößern</string>
+    <string name="chat_media_reset_zoom">Zoom zurücksetzen</string>
     <string name="chat_media_play_named">%1$s abspielen</string>
     <string name="chat_media_replay_named">%1$s erneut abspielen</string>
     <string name="chat_media_retry_named">%1$s erneut versuchen</string>

@@ -9,6 +9,7 @@
     <string name="chat_save_named">%1$s mentése</string>
     <string name="chat_share">Megosztás</string>
     <string name="chat_share_named">Megosztás: %1$s</string>
+    <string name="chat_media_actions">%1$s műveletei</string>
     <string name="chat_open_in_app">Megnyitás alkalmazásban</string>
     <string name="chat_open_in_app_named">Megnyitás alkalmazásban: %1$s</string>
     <string name="chat_stop">Leállítás</string>
@@ -48,6 +49,9 @@
     <string name="chat_media_own_network">Nem játszható le: a hivatkozás a saját hálózatodra mutat.</string>
     <string name="chat_media_pause_named">%1$s szüneteltetése</string>
     <string name="chat_media_play_in_window">Lejátszás ablakban</string>
+    <string name="chat_media_exit_full_screen">Kilépés a teljes képernyőből</string>
+    <string name="chat_media_zoom_in">Nagyítás</string>
+    <string name="chat_media_reset_zoom">Nagyítás visszaállítása</string>
     <string name="chat_media_play_named">%1$s lejátszása</string>
     <string name="chat_media_replay_named">%1$s lejátszása újra</string>
     <string name="chat_media_retry_named">%1$s lejátszásának újrapróbálása</string>

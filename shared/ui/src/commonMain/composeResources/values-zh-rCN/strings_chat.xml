@@ -9,6 +9,7 @@
     <string name="chat_save_named">保存 %1$s</string>
     <string name="chat_share">分享</string>
     <string name="chat_share_named">分享：%1$s</string>
+    <string name="chat_media_actions">%1$s 的操作</string>
     <string name="chat_open_in_app">用应用打开</string>
     <string name="chat_open_in_app_named">用应用打开：%1$s</string>
     <string name="chat_stop">停止</string>
@@ -48,6 +49,9 @@
     <string name="chat_media_own_network">未播放：该链接指向你自己的网络。</string>
     <string name="chat_media_pause_named">暂停 %1$s</string>
     <string name="chat_media_play_in_window">在窗口中播放</string>
+    <string name="chat_media_exit_full_screen">退出全屏</string>
+    <string name="chat_media_zoom_in">放大</string>
+    <string name="chat_media_reset_zoom">重置缩放</string>
     <string name="chat_media_play_named">播放 %1$s</string>
     <string name="chat_media_replay_named">再次播放 %1$s</string>
     <string name="chat_media_retry_named">重试播放 %1$s</string>

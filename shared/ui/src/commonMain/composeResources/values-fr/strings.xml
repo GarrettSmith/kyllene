@@ -46,6 +46,7 @@
     <string name="settings_accent">Couleur d’accent</string>
     <string name="settings_accent_detail">Boutons, liens et vos propres messages.</string>
     <string name="accent_blue">Bleu</string>
+    <string name="accent_system">Système</string>
     <string name="accent_violet">Violet</string>
     <string name="accent_green">Vert</string>
     <string name="accent_orange">Orange</string>
@@ -329,4 +330,7 @@
     <string name="settings_notifications_anywhere_desktop_detail">Recevez des nouvelles de vos bots même hors du réseau de votre Gateway, chiffrées de bout en bout via ntfy.sh. Installe le plugin herald-push sur le Gateway. La réception fonctionne tant que Kyllene est en cours d’exécution.</string>
     <string name="settings_live_updates">Mises à jour en direct</string>
     <string name="settings_live_updates_detail">Affiche les conversations en cours et les demandes sur l’écran de verrouillage à partir d’Android 16. Nécessite Notifications partout.</string>
+    <string name="settings_chat_swipe_left">Balayer vers la gauche dans la discussion</string>
+    <string name="settings_chat_swipe_next_unread">Discussion non lue suivante</string>
+    <string name="settings_chat_swipe_do_nothing">Ne rien faire</string>
 </resources>
