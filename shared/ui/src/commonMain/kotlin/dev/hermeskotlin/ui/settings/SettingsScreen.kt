@@ -692,6 +692,26 @@ internal fun SettingsView(
                             optionLabel = { sendLabels.getValue(it) },
                         )
                     }
+                    if (!isDesktop) {
+                        Divider()
+                        Field(stringResource(Res.string.settings_chat_swipe_left)) {
+                            val nextUnread = stringResource(Res.string.settings_chat_swipe_next_unread)
+                            val doNothing = stringResource(Res.string.settings_chat_swipe_do_nothing)
+                            val newChat = stringResource(Res.string.chat_new_chat)
+                            SegmentedControl(
+                                options = ChatSwipeAction.entries,
+                                selected = settings.chatSwipeLeft,
+                                onSelect = { action -> onUpdate { it.copy(chatSwipeLeft = action) } },
+                                optionLabel = {
+                                    when (it) {
+                                        ChatSwipeAction.NextUnread -> nextUnread
+                                        ChatSwipeAction.NewChat -> newChat
+                                        ChatSwipeAction.DoNothing -> doNothing
+                                    }
+                                },
+                            )
+                        }
+                    }
                     Divider()
                     NavRow(
                         title = stringResource(Res.string.settings_start_instruction),
@@ -944,19 +964,6 @@ internal fun SettingsView(
                         onCheckedChange = { on -> onUpdate { it.copy(otherChatsAlerts = on) } },
                         icon = Lucide.PanelLeft,
                     )
-                    if (!isDesktop) {
-                        Divider()
-                        Field(stringResource(Res.string.settings_chat_swipe_left)) {
-                            val nextUnread = stringResource(Res.string.settings_chat_swipe_next_unread)
-                            val newChat = stringResource(Res.string.chat_new_chat)
-                            SegmentedControl(
-                                options = ChatSwipeAction.entries,
-                                selected = settings.chatSwipeLeft,
-                                onSelect = { action -> onUpdate { it.copy(chatSwipeLeft = action) } },
-                                optionLabel = { if (it == ChatSwipeAction.NextUnread) nextUnread else newChat },
-                            )
-                        }
-                    }
                     // What the alerts do, only while they're on.
                     if (settings.otherChatsAlerts) {
                         Divider()

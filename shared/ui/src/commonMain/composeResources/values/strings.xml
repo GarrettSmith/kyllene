@@ -334,4 +334,5 @@
     <string name="settings_live_updates_detail">Show working chats and requests on your lock screen on Android 16 or later. Requires Notifications anywhere.</string>
     <string name="settings_chat_swipe_left">Swipe left in chat</string>
     <string name="settings_chat_swipe_next_unread">Next unread chat</string>
+    <string name="settings_chat_swipe_do_nothing">Do nothing</string>
 </resources>

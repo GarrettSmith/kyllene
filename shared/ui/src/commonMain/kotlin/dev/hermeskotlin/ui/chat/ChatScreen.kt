@@ -84,6 +84,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Stable
@@ -652,6 +653,7 @@ fun ChatScreen(
     val canSwipe = !isDesktop && swipeEnabled && !dialogOpen && when (swipeAction) {
         ChatSwipeAction.NextUnread -> peekNextChat != null
         ChatSwipeAction.NewChat -> startNewChat != null
+        ChatSwipeAction.DoNothing -> false
     }
     val peekNext by rememberUpdatedState(peekNextChat)
     val openNext by rememberUpdatedState(onOpenNextChat)
@@ -659,13 +661,35 @@ fun ChatScreen(
     var preview by remember(target, swipeAction, canSwipe) { mutableStateOf<SwipePreview?>(null) }
     var distance by remember(target, swipeAction, canSwipe) { mutableStateOf(0f) }
     var settle by remember(target, swipeAction, canSwipe) { mutableStateOf<Boolean?>(null) }
+    var arriving by remember { mutableStateOf<SwipePreview.Next?>(null) }
+    var transcriptPositioned by remember(conversationKey) { mutableStateOf(false) }
+    val arrivalAlpha = remember { Animatable(1f) }
+    val arrival = arriving?.takeIf { it.chat.id == target.storedSessionId }
+    val arrivalReady = ownsTranscript && readPosition != null && state.historyLoaded &&
+        (state.messages.isEmpty() || transcriptPositioned)
+    LaunchedEffect(arriving) {
+        if (arriving != null) {
+            delay(3_000L)
+            arriving = null
+        }
+    }
+    LaunchedEffect(arrival, arrivalReady) {
+        if (arrival != null && arrivalReady) {
+            arrivalAlpha.animateTo(0f, tween(150))
+            arriving = null
+        }
+    }
     val widthPx = with(density) { paneWidth.toPx() }
     LaunchedEffect(target, swipeAction, canSwipe, settle) {
         val commit = settle ?: return@LaunchedEffect
         Animatable(distance).animateTo(if (commit) widthPx else 0f) { distance = value }
         if (commit) {
             when (val destination = preview) {
-                is SwipePreview.Next -> openNext(destination.chat)
+                is SwipePreview.Next -> {
+                    arrivalAlpha.snapTo(1f)
+                    arriving = destination
+                    openNext(destination.chat)
+                }
                 SwipePreview.New -> newChat?.invoke()
                 null -> Unit
             }
@@ -686,6 +710,7 @@ fun ChatScreen(
                     preview = when (swipeAction) {
                         ChatSwipeAction.NextUnread -> peekNext?.invoke()?.let { SwipePreview.Next(it) }
                         ChatSwipeAction.NewChat -> SwipePreview.New
+                        ChatSwipeAction.DoNothing -> null
                     }
                     if (preview != null) {
                         distance = -overSlop
@@ -802,6 +827,7 @@ fun ChatScreen(
         onDismissOtherChat = onDismissOtherChat,
         onNextChat = jumpToNextChat,
         onDockInset = { previewDockInset = it },
+        onTranscriptPositioned = { transcriptPositioned = it },
         focusComposer = focusComposer,
         keysEnabled = keysEnabled && !dialogOpen,
         attachmentPicker = attachmentPicker.takeIf { isDesktop },
@@ -816,6 +842,11 @@ fun ChatScreen(
     }
     }
 
+    arrival?.let { destination ->
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = arrivalAlpha.value }.chatBackdrop(wallpaper == null).clearAndSetSemantics {}) {
+            ChatSwipePreview(destination, target, previewDockInset, connected)
+        }
+    }
     }
 
     AttachSheet(visible = attachOpen, onDismiss = { attachOpen = false }, picker = attachmentPicker)
@@ -983,6 +1014,7 @@ internal fun ChatView(
     onDismissOtherChat: (OtherChatEvent) -> Unit = {},
     onNextChat: (() -> Unit)? = null,
     onDockInset: (Dp) -> Unit = {},
+    onTranscriptPositioned: (Boolean) -> Unit = {},
     /** Goes up each time the composer should take the keyboard (a chat opened to type in). */
     focusComposer: Int = 0,
     /** The desktop's keys reach the chat; off while something covers it. */
@@ -1327,6 +1359,7 @@ internal fun ChatView(
                                     replaceable = state.replaceableAdmissions - state.replacingAdmissions,
                                     readUpTo = readUpTo,
                                     onReadLatest = onReadLatest,
+                                    onPositioned = onTranscriptPositioned,
                                     reading = readAloud.key,
                                     readingPaused = readAloud.paused,
                                     // The voice chat and dictation have the speaker and the microphone.
@@ -2274,6 +2307,7 @@ private fun Messages(
     /** How far the chat had been read when it was opened (epoch seconds); later messages are marked new. */
     readUpTo: Double? = null,
     onReadLatest: (() -> Unit)? = null,
+    onPositioned: (Boolean) -> Unit = {},
     /** The reply being read aloud, by its key. */
     reading: String? = null,
     /** The reply being read is held where it is. */
@@ -2471,6 +2505,7 @@ private fun Messages(
         }
         positioned = true
     }
+    SideEffect { onPositioned(positioned) }
     val readLatest by rememberUpdatedState(onReadLatest)
     val renderedEnd by rememberUpdatedState(messages.size to newest?.key)
     // Asked again whenever the messages change, not just the tail: a page loaded above, or a row redrawn, can turn

@@ -61,7 +61,7 @@ enum class RunningSend { Steer, Queue, StopAndSend }
 
 /** App-side preferences, kept on the device (not on the gateway). New fields need defaults. */
 @Serializable
-enum class ChatSwipeAction { NextUnread, NewChat }
+enum class ChatSwipeAction { NextUnread, NewChat, DoNothing }
 
 @Serializable
 data class AppSettings(
