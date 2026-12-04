@@ -554,6 +554,8 @@ internal fun SettingsView(
                             selected = resolveAccentPalette(settings.accent),
                             selectedName = settings.accent,
                             onSelect = { name -> onUpdate { it.copy(accent = name) } },
+                            savedCustomAccent = settings.customAccent?.let { AccentPalette.named(it) },
+                            onSaveCustom = { name -> onUpdate { it.copy(accent = name, customAccent = name) } },
                         )
                     }
                     Divider()
@@ -1496,40 +1498,49 @@ internal fun IconTile(icon: ImageVector) {
  * wraps.
  */
 @Composable
-private fun AccentPicker(selected: AccentPalette, selectedName: String, onSelect: (String) -> Unit) {
+internal fun AccentPicker(
+    selected: AccentPalette,
+    selectedName: String,
+    onSelect: (String) -> Unit,
+    systemPaletteOverride: AccentPalette? = null,
+    savedCustomAccent: AccentPalette? = selected.takeIf { it.seed != null },
+    onSaveCustom: (String) -> Unit = onSelect,
+) {
     val dark = Theme[colors][background].luminance() < 0.5f
     var customizing by remember { mutableStateOf(false) }
-    FlowRow(Modifier.selectableGroup()) {
-        AccentPalette.all.forEach { palette ->
-            // A colour's name, tooltip and all, in the app's language.
-            AccentSwatch(accentName(palette), if (dark) palette.dark.accent else palette.light.accent, palette == selected && selectedName != SYSTEM_ACCENT_SETTING) { onSelect(palette.name) }
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val system = systemPaletteOverride ?: systemAccentPaletteOrNull()
+        if (system != null) AccentSwatch(stringResource(Res.string.accent_system), if (dark) system.dark.accent else system.light.accent, selected = selectedName == SYSTEM_ACCENT_SETTING, swatchIcon = Lucide.Phone, showLabel = true, labelPadding = true) { onSelect(SYSTEM_ACCENT_SETTING) }
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
+            AccentPalette.all.forEach { palette ->
+                AccentSwatch(accentName(palette), if (dark) palette.dark.accent else palette.light.accent, selectedName == palette.name) { onSelect(palette.name) }
+            }
         }
-        val system = systemAccentPaletteOrNull()
-        if (system != null) AccentSwatch(stringResource(Res.string.accent_system), if (dark) system.dark.accent else system.light.accent, selectedName == SYSTEM_ACCENT_SETTING, swatchIcon = Lucide.Phone, showLabel = true) { onSelect(SYSTEM_ACCENT_SETTING) }
-        val custom = selected.takeIf { it.seed != null }
+        val custom = savedCustomAccent
         AccentSwatch(
             stringResource(Res.string.accent_custom),
             custom?.let { if (dark) it.dark.accent else it.light.accent },
-            selected = custom != null,
+            selected = custom != null && selectedName == custom.name,
             swatchIcon = Lucide.Pencil,
             showLabel = true,
+            labelPadding = true,
         ) { customizing = true }
     }
     CustomAccentDialog(
         visible = customizing,
         // A preset starts the sliders where its swatch is, so the first nudge is from what's on screen.
-        initial = selected.seed ?: if (dark) selected.dark.accent else selected.light.accent,
+        initial = savedCustomAccent?.seed ?: selected.seed ?: if (dark) selected.dark.accent else selected.light.accent,
         onDismiss = { customizing = false },
         onSave = { palette ->
             customizing = false
-            onSelect(palette.name)
+            onSaveCustom(palette.name)
         },
     )
 }
 
 /** An accent picker's swatch; a null [color] draws an unfilled swatch, for a custom colour not yet picked. */
 @Composable
-private fun AccentSwatch(name: String, color: Color?, selected: Boolean, swatchIcon: ImageVector? = null, showLabel: Boolean = false, onClick: () -> Unit) {
+internal fun AccentSwatch(name: String, color: Color?, selected: Boolean, swatchIcon: ImageVector? = null, showLabel: Boolean = false, labelPadding: Boolean = false, onClick: () -> Unit) {
     // A colour's name, for a pointer that rests on it.
     Tooltip(name) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1549,9 +1560,8 @@ private fun AccentSwatch(name: String, color: Color?, selected: Boolean, swatchI
                 } else {
                     Box(
                         Modifier
-                            .size(38.dp)
-                            .border(2.dp, if (selected) color else Color.Transparent, CircleShape)
-                            .padding(4.dp)
+                            .size(if (selected) 38.dp else 30.dp)
+                            .then(if (selected) Modifier.border(2.dp, color, CircleShape).padding(4.dp) else Modifier)
                             .background(color, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1562,7 +1572,7 @@ private fun AccentSwatch(name: String, color: Color?, selected: Boolean, swatchI
                     }
                 }
             }
-            if (showLabel) Text(name, style = Theme[typography][label], color = Theme[colors][textSecondary], maxLines = 1)
+            if (showLabel) Text(name, modifier = Modifier.padding(horizontal = if (labelPadding) 4.dp else 0.dp), style = Theme[typography][label], color = Theme[colors][textSecondary], maxLines = 1, singleLine = true)
         }
     }
 }

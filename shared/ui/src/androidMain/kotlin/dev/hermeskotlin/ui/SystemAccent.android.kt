@@ -18,7 +18,7 @@ internal actual fun systemAccentPaletteOrNull(): AccentPalette? {
     val configuration = LocalConfiguration.current
     return remember(context, configuration) {
         if (Build.VERSION.SDK_INT < 31) null else runCatching {
-            AccentPalette.custom(Color(context.getColor(android.R.color.system_accent1_500)))
+            AccentPalette.custom(Color(context.getColor(android.R.color.system_accent1_300)))
         }.getOrNull()
     }
 }
