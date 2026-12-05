@@ -161,6 +161,7 @@ fun AssistantPanel(
     /** The system's assistant settings, where the screen is shared with the assistant or not. */
     onOpenScreenSettings: () -> Unit,
     onClose: () -> Unit,
+    edgeHost: @Composable (@Composable () -> Unit) -> Unit = { it() },
 ) {
     val settings = koinInject<SettingsStore>().settings.collectAsState().value ?: return
     val dark = when (settings.theme) {
@@ -183,7 +184,7 @@ fun AssistantPanel(
             LocalGlow provides settings.glow,
             LocalDensity provides Density(density.density, density.fontScale * settings.textSize.scale),
         ) {
-            ProvideAppWords { Panel(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose) }
+            ProvideAppWords { Panel(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose, edgeHost) }
         }
     }
 }
@@ -197,15 +198,16 @@ private fun Panel(
     onAllowMicrophone: () -> Unit,
     onOpenScreenSettings: () -> Unit,
     onClose: () -> Unit,
+    edgeHost: @Composable (@Composable () -> Unit) -> Unit,
 ) {
-    AssistantBackdrop(onClose) {
+    // Android dims behind the card; the edge has an independent, stationary animation owner.
+    edgeHost { MessengerEdge(model, Modifier.fillMaxSize()) }
+    AssistantBackdrop(onClose, dimmed = false) {
         val circling by model.circling.collectAsState()
         if (circling) {
             val screen by model.screen.collectAsState()
             CircleOverlay(screen, onCircled = model::circled, onCancel = model::cancelCircling)
-            MessengerEdge(model, Modifier.fillMaxSize())
         } else {
-            MessengerEdge(model, Modifier.fillMaxSize())
             Card(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose)
         }
     }
@@ -213,11 +215,11 @@ private fun Panel(
 
 /** The dimmed screen behind the card, which closes the panel when tapped. */
 @Composable
-internal fun AssistantBackdrop(onClose: () -> Unit, content: @Composable () -> Unit) {
+internal fun AssistantBackdrop(onClose: () -> Unit, dimmed: Boolean = true, content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.18f))
+            .background(if (dimmed) Color.Black.copy(alpha = 0.18f) else Color.Transparent)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
         contentAlignment = Alignment.BottomCenter,
     ) { content() }
@@ -320,7 +322,8 @@ internal fun AssistantCard(
 ) {
     // Rounded as the composer is, the app's largest radius.
     val shape = RoundedCornerShape(topStart = Theme[radii][radiusXLarge], topEnd = Theme[radii][radiusXLarge])
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // Reserve the safe area outside the painted card, once; IME padding consumes the nav overlap.
+    BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).imePadding()) {
         val maxCard = maxHeight * 0.75f
         Column(
             Modifier
@@ -332,8 +335,6 @@ internal fun AssistantCard(
                 .border(1.dp, Theme[colors][stroke], shape)
                 // The card itself doesn't close the panel.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .imePadding()
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
         ) {
             val connected = state.connected

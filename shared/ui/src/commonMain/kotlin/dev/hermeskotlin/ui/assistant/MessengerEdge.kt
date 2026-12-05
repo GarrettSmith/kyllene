@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.assistant
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -12,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -25,6 +27,8 @@ import dev.hermeskotlin.designsystem.LocalAccentPalette
 import dev.hermeskotlin.designsystem.components.LocalGlow
 import dev.hermeskotlin.core.chat.ChatState
 import kotlinx.coroutines.flow.emptyFlow
+
+internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 1f)
 
 /** What the edge is saying: the assistant is here, hearing you, at work, or done. */
 internal enum class EdgeMood { Idle, Listening, Working, Answered }
@@ -59,6 +63,11 @@ internal fun trailIntensity(t: Float, heads: List<Float>, tail: Float): Float {
  */
 @Composable
 internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modifier) {
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        reveal.snapTo(0f)
+        reveal.animateTo(1f, tween(220))
+    }
     val dictation by model.voice.dictation.collectAsState()
     val session by model.session.collectAsState()
     val state by (session?.state ?: remember { emptyFlow() }).collectAsState(ChatState())
@@ -89,10 +98,13 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
     val phase = remember { mutableFloatStateOf(0f) }
     val currentSpeed by rememberUpdatedState(speed)
     LaunchedEffect(Unit) {
+        val motionScale = coroutineContext[MotionDurationScale]
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
-                phase.floatValue = (phase.floatValue + (now - last) / 1e9f * currentSpeed) % 1f
+                if ((motionScale?.scaleFactor ?: 1f) > 0f) {
+                    phase.floatValue = (phase.floatValue + (now - last) / 1e9f * currentSpeed) % 1f
+                }
                 last = now
             }
         }
@@ -113,7 +125,8 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
         val corner = CornerRadius(CORNER.toPx())
         // A soft wide halo under a crisp line, both centred on the screen's edge so only their inner half shows.
         for ((width, alpha) in layers) {
-            val w = width.toPx() * (1f + 0.6f * voice)
+            val w = edgeRevealWidth(width.toPx() * (1f + 0.6f * voice), reveal.value)
+            if (w <= 0f) continue
             drawRoundRect(brush, topLeft = Offset.Zero, size = Size(size.width, size.height), cornerRadius = corner, style = Stroke(w), alpha = alpha)
         }
     }
