@@ -86,18 +86,30 @@ class AssistantWindowTest {
     }
 
     @Test
-    fun entranceHasOneSmallOvershootAndReturnsToRest() {
+    fun cardUsesTheInAppBottomSheetTweenWithoutOvershoot() {
         val context = window.context
-        val animation = AnimationUtils.loadAnimation(context, dev.hermeskotlin.android.R.anim.assistant_enter)
-        animation.initialize(400, 800, 400, 800)
-        val transform = Transformation()
-        val ys = (0..100).map { step ->
-            animation.getTransformation(animation.duration * step / 100, transform)
-            FloatArray(9).also { transform.matrix.getValues(it) }[Matrix.MTRANS_Y]
+        for (enter in listOf(true, false)) {
+            val animation = AnimationUtils.loadAnimation(context, if (enter) {
+                dev.hermeskotlin.android.R.anim.assistant_enter
+            } else {
+                dev.hermeskotlin.android.R.anim.assistant_exit
+            })
+            animation.initialize(400, 800, 400, 800)
+            val transform = Transformation()
+            val ys = (0..100).map { step ->
+                animation.getTransformation(animation.duration * step / 100, transform)
+                FloatArray(9).also { transform.matrix.getValues(it) }[Matrix.MTRANS_Y]
+            }
+            assertTrue(ys.all { it in 0f..800f }, "The card must not overshoot its resting position")
+            assertTrue(ys.zipWithNext().all { (a, b) -> if (enter) b <= a else b >= a })
+            // PhoneSheet uses compose-unstyled's default tween(): 300ms, FastOutSlowInEasing.
+            assertEquals(300L, animation.duration)
+            ys.forEachIndexed { step, y ->
+                val eased = androidx.compose.animation.core.FastOutSlowInEasing.transform(step / 100f)
+                // Native PathInterpolator samples the cubic; allow 0.25% of the travel for that approximation.
+                assertEquals(800f * (if (enter) 1f - eased else eased), y, 2f)
+            }
         }
-        assertTrue(ys.min() in -20f..-3f, "Small visible entrance overshoot: ${ys.min()}")
-        assertEquals(0f, ys.last(), 0.001f)
-        assertTrue(ys.drop(ys.indexOf(ys.min())).zipWithNext().all { (a, b) -> b >= a - 0.001f })
     }
 
     @Test
