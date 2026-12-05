@@ -30,7 +30,7 @@ import dev.hermeskotlin.designsystem.components.LocalGlow
 import dev.hermeskotlin.core.chat.ChatState
 import kotlinx.coroutines.flow.emptyFlow
 
-internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 3f)
+internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 6f)
 
 /** What the edge is saying: the assistant is here, hearing you, at work, or done. */
 internal enum class EdgeMood { Idle, Listening, Working, Answered }
@@ -80,7 +80,7 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
 internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(CORNER)) {
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        reveal.animateTo(3f, tween(140))
+        reveal.animateTo(6f, tween(140))
         reveal.animateTo(1f, tween(320))
     }
 
@@ -123,7 +123,7 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
 
     val edge = LocalAccentPalette.current.edge
     // With the Glow setting off, only the crisp line: the edge still tells what Hermes is doing.
-    val layers = if (LocalGlow.current) LAYERS else LAYERS.takeLast(1)
+    val glowEnabled = LocalGlow.current
     // Keep the profile fixed and rotate its shader, not sampled heads through a fixed angular grid.
     // Re-sampling a sharp head at 72 stops made it jump between those stops during rotation.
     val brush = remember(edge.deep, edge.bright, edge.head, glow, rim) {
@@ -143,10 +143,21 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
             translate(-center.x, -center.y)
         }
         val outline = shape.createOutline(size, layoutDirection, this)
-        for ((width, alpha) in layers) {
-            val w = edgeRevealWidth(width.toPx() * (1f + 0.6f * voice), reveal.value)
-            if (w <= 0f) continue
-            drawOutline(outline, brush, style = Stroke(w), alpha = alpha)
+        val scale = reveal.value * (1f + 0.6f * voice)
+        if (glowEnabled) {
+            val corners = if (shape is EdgeCornerShape) shape.edgeCorners(size, this) else {
+                val r = (outline as? androidx.compose.ui.graphics.Outline.Rounded)?.roundRect
+                if (r == null) emptyList() else listOf(
+                    EdgeCorner(androidx.compose.ui.geometry.Offset(r.left + r.topLeftCornerRadius.x, r.top + r.topLeftCornerRadius.y), r.topLeftCornerRadius.x),
+                    EdgeCorner(androidx.compose.ui.geometry.Offset(r.right - r.topRightCornerRadius.x, r.top + r.topRightCornerRadius.y), r.topRightCornerRadius.x),
+                    EdgeCorner(androidx.compose.ui.geometry.Offset(r.right - r.bottomRightCornerRadius.x, r.bottom - r.bottomRightCornerRadius.y), r.bottomRightCornerRadius.x),
+                    EdgeCorner(androidx.compose.ui.geometry.Offset(r.left + r.bottomLeftCornerRadius.x, r.bottom - r.bottomLeftCornerRadius.y), r.bottomLeftCornerRadius.x),
+                )
+            }
+            drawEdgeFalloff(brush, outline, corners, scale)
+        } else {
+            val w = edgeRevealWidth(4.dp.toPx() * (1f + 0.6f * voice), reveal.value)
+            if (w > 0f) drawOutline(outline, brush, style = Stroke(w))
         }
     }
 }
@@ -169,4 +180,3 @@ internal val AccentPalette.edge: EdgeColors
 private const val STOPS = 72
 private const val TAIL = 0.32f
 private val CORNER = 36.dp
-private val LAYERS = listOf(28.dp to 0.18f, 12.dp to 0.4f, 4.dp to 1f)
