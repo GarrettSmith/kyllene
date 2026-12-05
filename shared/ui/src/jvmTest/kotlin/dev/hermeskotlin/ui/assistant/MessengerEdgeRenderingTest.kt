@@ -37,30 +37,46 @@ class MessengerEdgeRenderingTest {
                 }
             }
         }
-        mainClock.advanceTimeBy(140, ignoreFrameDuration = true)
-        val image = onNodeWithTag("edge-surface").captureToImage()
-        System.getenv("ASSISTANT_SPATIAL_EVIDENCE")?.let { dir ->
-            File(dir).mkdirs()
-            val pixelMap = image.toPixelMap()
-            val bitmap = java.awt.image.BufferedImage(image.width, image.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-            for (y in 0 until image.height) for (x in 0 until image.width) {
-                bitmap.setRGB(x, y, pixelMap[x, y].toArgb())
+        fun capture(name: String): androidx.compose.ui.graphics.ImageBitmap {
+            val image = onNodeWithTag("edge-surface").captureToImage()
+            System.getenv("ASSISTANT_SPATIAL_EVIDENCE")?.let { dir ->
+                File(dir).mkdirs()
+                val pixelMap = image.toPixelMap()
+                val bitmap = java.awt.image.BufferedImage(image.width, image.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+                for (y in 0 until image.height) for (x in 0 until image.width) bitmap.setRGB(x, y, pixelMap[x, y].toArgb())
+                ImageIO.write(bitmap, "png", File(dir, "$name.png"))
             }
-            ImageIO.write(bitmap, "png", File(dir, "peak-spatial.png"))
+            return image
         }
+        mainClock.advanceTimeBy(40, ignoreFrameDuration = true)
+        capture("opening-040ms")
+        mainClock.advanceTimeBy(100, ignoreFrameDuration = true)
+        val image = capture("peak-spatial")
         val pixels = image.toPixelMap()
-        // Skip the bright core and sample through the complete 6x peak halo.
-        val straight = (8..90).map { distance -> luminance(pixels[distance, 180]) }
-        val corner = (8..90).map { distance ->
+        // Sample through the complete 12x peak halo, including the zero-alpha end.
+        val straight = (14..175).map { distance -> luminance(pixels[distance, 180]) }
+        val corner = (14..175).map { distance ->
             val inward = distance / kotlin.math.sqrt(2f)
             luminance(pixels[(10.54f + inward).toInt(), (349.46f - inward).toInt()])
         }
         val straightJump = straight.zipWithNext().maxOf { (a, b) -> kotlin.math.abs(a - b) }
         val cornerJump = corner.zipWithNext().maxOf { (a, b) -> kotlin.math.abs(a - b) }
+        assertTrue(luminance(pixels[100, 180]) > 0.08f, "The 12x peak must extend beyond the old 84px halo")
+        assertTrue(kotlin.math.abs(luminance(pixels[175, 180]) - 16f / 255f) < 0.01f, "Peak falloff must reach the backdrop")
         assertTrue(straight.max() - straight.min() > 0.08f, "Must sample a visible halo, not blank pixels: $straight")
         assertTrue(corner.max() - corner.min() > 0.025f, "Must sample a visible corner halo: $corner")
         assertTrue(straightJump < 0.055f, "Peak straight-edge spatial jump was $straightJump; profile=$straight")
         assertTrue(cornerJump < 0.055f, "Peak corner spatial jump was $cornerJump; profile=$corner")
+        mainClock.advanceTimeBy(160, ignoreFrameDuration = true)
+        capture("return-300ms")
+        mainClock.advanceTimeBy(160, ignoreFrameDuration = true)
+        val resting = capture("resting-460ms").toPixelMap()
+        assertTrue(kotlin.math.abs(luminance(resting[30, 180]) - 16f / 255f) < 0.01f,
+            "The halo must return to resting width on the unchanged 460ms schedule")
+        mainClock.advanceTimeBy(500, ignoreFrameDuration = true)
+        val spinning = capture("spinning-960ms").toPixelMap()
+        assertTrue((40..320).any { y -> kotlin.math.abs(luminance(resting[1, y]) - luminance(spinning[1, y])) > 0.05f },
+            "The highlight must keep rotating after the entrance settles")
     }
 
     @Test
@@ -81,10 +97,14 @@ class MessengerEdgeRenderingTest {
 
     @Test
     fun reportedCornerOriginDoesNotIntroduceARadialToStraightSeam() {
-        for (onlyFirst in listOf(false, true)) {
-            val pixels = raster(1f, 1f, 4f, onlyFirst).toPixelMap()
-            assertTrue(kotlin.math.abs(pixels[39, 6].alpha - pixels[41, 6].alpha) < 0.025f,
-                "Offset corner seam: radial=${pixels[39, 6].alpha}, straight=${pixels[41, 6].alpha}")
+        for (scale in listOf(1f, 12f)) for (onlyFirst in listOf(false, true)) {
+            val pixels = raster(1f, scale, 4f, onlyFirst).toPixelMap()
+            for (depth in 6..38) {
+                assertTrue(kotlin.math.abs(pixels[39, depth].alpha - pixels[41, depth].alpha) < 0.025f,
+                    "Offset corner seam scale=$scale depth=$depth: radial=${pixels[39, depth].alpha}, straight=${pixels[41, depth].alpha}")
+                assertTrue(kotlin.math.abs(pixels[depth, 39].alpha - pixels[depth, 41].alpha) < 0.025f,
+                    "Offset corner side seam scale=$scale depth=$depth")
+            }
         }
     }
 

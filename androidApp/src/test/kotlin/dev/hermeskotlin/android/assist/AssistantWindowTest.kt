@@ -86,6 +86,32 @@ class AssistantWindowTest {
     }
 
     @Test
+    fun openingTicksOnceButRepeatedShowsAndRedrawsDoNot() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val dialog = android.app.Dialog(activity)
+        dialog.setContentView(android.widget.FrameLayout(dialog.context))
+        val decor = dialog.window!!.decorView
+        val shadow = org.robolectric.Shadows.shadowOf(decor)
+        try {
+            dialog.showAssistantPanel()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(android.view.HapticFeedbackConstants.CLOCK_TICK, shadow.lastHapticFeedbackPerformed())
+            // A distinct receipt detects an unwanted second opening tick.
+            decor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            dialog.showAssistantPanel()
+            decor.invalidate()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(android.view.HapticFeedbackConstants.LONG_PRESS, shadow.lastHapticFeedbackPerformed())
+            dialog.hide()
+            dialog.showAssistantPanel()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(android.view.HapticFeedbackConstants.CLOCK_TICK, shadow.lastHapticFeedbackPerformed())
+        } finally {
+            dialog.dismiss()
+        }
+    }
+
+    @Test
     fun cardUsesTheInAppBottomSheetTweenWithoutOvershoot() {
         val context = window.context
         for (enter in listOf(true, false)) {
