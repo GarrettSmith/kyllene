@@ -1,0 +1,76 @@
+package dev.hermeskotlin.android.assist
+
+import android.app.Application
+import android.graphics.Color
+import android.graphics.Matrix
+import android.os.Build
+import android.view.WindowManager
+import android.view.animation.AnimationUtils
+import android.view.animation.Transformation
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30, 35], application = Application::class)
+class AssistantWindowTest {
+    private val window get() = HeraldAssistSession(RuntimeEnvironment.getApplication()).window.window!!.apply {
+        prepareAssistantWindow()
+    }
+
+    @Test
+    @Suppress("DEPRECATION") // These are the window's compatibility values, including on API 30.
+    fun theWindowOwnsAStationaryDimAndTransparentSystemBars() {
+        val window = window
+        assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0)
+        assertEquals(0.18f, window.attributes.dimAmount)
+        assertEquals(Color.TRANSPARENT, window.navigationBarColor)
+        assertEquals(Color.TRANSPARENT, window.statusBarColor)
+        if (Build.VERSION.SDK_INT >= 29) assertEquals(false, window.isNavigationBarContrastEnforced)
+        assertEquals(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST,
+        )
+    }
+
+    @Test
+    fun everyWindowShowAndHideSlidesThroughAnIntermediatePosition() {
+        val window = window
+        val attributes = window.context.obtainStyledAttributes(
+            window.attributes.windowAnimations,
+            intArrayOf(
+                android.R.attr.windowEnterAnimation, android.R.attr.windowExitAnimation,
+                android.R.attr.windowShowAnimation, android.R.attr.windowHideAnimation,
+            ),
+        )
+        try {
+            for (index in 0..3) {
+                val enter = index % 2 == 0
+                val resource = attributes.getResourceId(index, 0)
+                assertTrue(resource != 0, "Both add/remove and visibility show/hide need a transition (index $index)")
+                val animation = AnimationUtils.loadAnimation(window.context, resource)
+                animation.initialize(400, 800, 400, 800)
+                assertTrue(animation.duration in 1..300, "A short, nonzero native window transition")
+                val transform = Transformation()
+                fun y(time: Long): Float {
+                    animation.getTransformation(time, transform)
+                    val values = FloatArray(9)
+                    transform.matrix.getValues(values)
+                    return values[Matrix.MTRANS_Y]
+                }
+                val start = y(0)
+                val middle = y(animation.duration / 2)
+                val end = y(animation.duration)
+                assertEquals(if (enter) 800f else 0f, start)
+                assertTrue(middle > 0f && middle < 800f, "The card must actually move between endpoints")
+                assertEquals(if (enter) 0f else 800f, end)
+            }
+        } finally {
+            attributes.recycle()
+        }
+    }
+}

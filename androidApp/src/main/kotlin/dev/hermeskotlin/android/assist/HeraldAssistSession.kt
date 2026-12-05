@@ -8,9 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import android.service.voice.VoiceInteractionSession
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +32,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.hermeskotlin.android.HeraldActivity
+import dev.hermeskotlin.android.R
 import dev.hermeskotlin.android.notify.AppVisibility
 import dev.hermeskotlin.android.notify.ChatNotifications
 import dev.hermeskotlin.core.bots.BotsApi
@@ -62,6 +65,12 @@ class HeraldAssistSession(context: Context) :
     ViewModelStoreOwner,
     KoinComponent {
 
+    init {
+        // WindowManager owns both directions, including system hides after onHide has stopped Compose.
+        // Native window transitions also follow Android's window animation scale (including off).
+        setTheme(R.style.Theme_HeraldAssistant)
+    }
+
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedState = SavedStateRegistryController.create(this)
     private val store = ViewModelStore()
@@ -90,12 +99,8 @@ class HeraldAssistSession(context: Context) :
         ) { region ->
             screenshot?.let { shot -> withContext(Dispatchers.Default) { runCatching { ScreenReader.crop(shot, region) }.getOrNull() } }
         }
-        // Edge to edge, so the panel sits on the navigation bar and rides up with the keyboard.
-        window.window?.let { w ->
-            WindowCompat.setDecorFitsSystemWindows(w, false)
-            @Suppress("DEPRECATION")
-            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        }
+        // Compose owns the navigation/IME safe area; the native window owns the transparent bars.
+        window.window?.prepareAssistantWindow()
     }
 
     override fun onCreateContentView(): View = ComposeView(context).apply {
@@ -209,4 +214,13 @@ class HeraldAssistSession(context: Context) :
         context.startActivity(intent)
         hide()
     }
+}
+
+internal fun Window.prepareAssistantWindow() {
+    WindowCompat.setDecorFitsSystemWindows(this, false)
+    if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
+    // VoiceInteractionWindow explicitly clears DIM_BEHIND, overriding the theme.
+    addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    @Suppress("DEPRECATION")
+    setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 }
