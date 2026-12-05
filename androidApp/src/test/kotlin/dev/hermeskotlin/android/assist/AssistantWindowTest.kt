@@ -86,6 +86,21 @@ class AssistantWindowTest {
     }
 
     @Test
+    fun entranceHasOneSmallOvershootAndReturnsToRest() {
+        val context = window.context
+        val animation = AnimationUtils.loadAnimation(context, dev.hermeskotlin.android.R.anim.assistant_enter)
+        animation.initialize(400, 800, 400, 800)
+        val transform = Transformation()
+        val ys = (0..100).map { step ->
+            animation.getTransformation(animation.duration * step / 100, transform)
+            FloatArray(9).also { transform.matrix.getValues(it) }[Matrix.MTRANS_Y]
+        }
+        assertTrue(ys.min() in -20f..-3f, "Small visible entrance overshoot: ${ys.min()}")
+        assertEquals(0f, ys.last(), 0.001f)
+        assertTrue(ys.drop(ys.indexOf(ys.min())).zipWithNext().all { (a, b) -> b >= a - 0.001f })
+    }
+
+    @Test
     fun everyWindowShowAndHideSlidesThroughAnIntermediatePosition() {
         val window = window
         val attributes = window.context.obtainStyledAttributes(

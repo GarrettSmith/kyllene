@@ -329,6 +329,7 @@ internal fun AssistantCard(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = maxCard)
+                .dropShadow(shape, DockShadow)
                 .clip(shape)
                 .background(Theme[colors][background], shape)
                 .halo()

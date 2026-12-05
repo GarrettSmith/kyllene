@@ -16,18 +16,22 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.foundation.shape.RoundedCornerShape
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.accent
@@ -77,19 +81,22 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
     val session by model.session.collectAsState()
     val state by (session?.state ?: remember { emptyFlow() }).collectAsState(ChatState())
     val mood = edgeMood(dictation.recording, dictation.transcribing, state.running, state.hasConversation && !state.running)
-    AssistantEdge(mood, dictation.level, modifier)
+    AssistantEdge(mood, dictation.level, modifier, assistantEdgeShape())
 }
 
 @Composable
-internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Modifier) {
+internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(CORNER)) {
     val reveal = remember { Animatable(0f) }
     var opened by remember { mutableStateOf(false) }
+    val opening = remember { Animatable(1f) }
     LaunchedEffect(Unit) {
         reveal.animateTo(3f, tween(220))
-        reveal.animateTo(1f, tween(320))
         opened = true
+        coroutineScope {
+            launch { opening.animateTo(0f, tween(320)) }
+            reveal.animateTo(1f, tween(320))
+        }
     }
-    val opening by animateFloatAsState(if (opened) 0f else 1f, tween(180))
 
     // Laps per second; the brightness of the trail; how much of the unlit rim still shows.
     val speed by animateFloatAsState(
@@ -135,44 +142,70 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
     val layers = if (LocalGlow.current) LAYERS else LAYERS.takeLast(1)
     // Keep the profile fixed and rotate its shader, not sampled heads through a fixed angular grid.
     // Re-sampling a sharp head at 72 stops made it jump between those stops during rotation.
-    val brush = remember(edge.deep, edge.bright, edge.head, glow, rim, opening) {
+    val brush = remember(edge.deep, edge.bright, edge.head, glow, rim) {
         val heads = listOf(0f, 0.5f)
         val stops = Array(STOPS + 1) { i ->
             val t = i / STOPS.toFloat()
-            val lit = opening + (1f - opening) * trailIntensity(t, heads, TAIL) * glow
-            val color = if (lit > 0.6f) lerp(edge.bright, edge.head, (lit - 0.6f) / 0.4f) else lerp(edge.deep, edge.bright, lit / 0.6f)
+            val lit = trailIntensity(t, heads, TAIL) * glow
+            val color = edgeColor(edge, lit)
             t to color.copy(alpha = (rim + (1f - rim) * lit).coerceIn(0f, 1f))
         }
         Brush.sweepGradient(*stops) as ShaderBrush
     }
+    val pulse = remember(primary, edge.deep, edge.bright, edge.head, glow) { matchEdgeLuminance(primary, edgeColor(edge, glow)) }
     Canvas(modifier) {
         brush.transform = Matrix().apply {
             translate(center.x, center.y)
             rotateZ(phase.floatValue * 360f)
             translate(-center.x, -center.y)
         }
-        val corner = CornerRadius(CORNER.toPx())
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val mix = opening.value
+        val peakAlpha = rim + (1f - rim) * glow
+        val coverage = layers.fold(1f) { remaining, (_, alpha) -> remaining * (1f - alpha * peakAlpha) }.let { 1f - it }
+        // Premultiplied additive crossfade: source-over would darken two half-opacity profiles.
+        drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint())
         // Nested translucent strokes produce a continuous inward fade without moving the outer edge.
-        if (opening > 0f) {
+        if (mix > 0f) {
             val width = edgeRevealWidth(layers.first().first.toPx(), reveal.value)
             if (width > 0f) {
                 // Tint once: repeated low-alpha RGB blending otherwise desaturates the primary.
-                drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint().apply { alpha = opening })
+                drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint().apply { alpha = mix * coverage })
                 for (i in 64 downTo 1) {
-                    drawRoundRect(Color.White, topLeft = Offset.Zero, size = size, cornerRadius = corner,
-                        style = Stroke(width * i / 64f), alpha = 1f / i)
+                    drawOutline(outline, Color.White, style = Stroke(width * i / 64f), alpha = 1f / i)
                 }
-                drawRect(primary, blendMode = BlendMode.SrcIn)
+                drawRect(pulse, blendMode = BlendMode.SrcIn)
                 drawContext.canvas.restore()
             }
         }
-        // Preserve the existing rotating profile after the entry pulse has receded.
+        drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint().apply {
+            alpha = 1f - mix
+            blendMode = BlendMode.Plus
+        })
         for ((width, alpha) in layers) {
-            val w = edgeRevealWidth(width.toPx() * (1f + 0.6f * voice), reveal.value)
+            val w = edgeRevealWidth(width.toPx() * (1f + 0.6f * voice), 1f)
             if (w <= 0f) continue
-            drawRoundRect(brush, topLeft = Offset.Zero, size = Size(size.width, size.height), cornerRadius = corner, style = Stroke(w), alpha = alpha * (1f - opening))
+            drawOutline(outline, brush, style = Stroke(w), alpha = alpha)
         }
+        drawContext.canvas.restore()
+        drawContext.canvas.restore()
     }
+}
+
+@Composable
+internal expect fun assistantEdgeShape(): Shape
+
+private fun edgeColor(edge: EdgeColors, lit: Float): Color =
+    if (lit > 0.6f) lerp(edge.bright, edge.head, (lit - 0.6f) / 0.4f) else lerp(edge.deep, edge.bright, lit / 0.6f)
+
+internal fun matchEdgeLuminance(primary: Color, highlight: Color): Color {
+    var low = 0f
+    var high = 1f
+    repeat(16) {
+        val middle = (low + high) / 2f
+        if (lerp(primary, Color.White, middle).luminance() < highlight.luminance()) low = middle else high = middle
+    }
+    return lerp(primary, Color.White, (low + high) / 2f)
 }
 
 /**
