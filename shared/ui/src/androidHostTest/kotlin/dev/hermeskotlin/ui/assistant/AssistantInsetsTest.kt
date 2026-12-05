@@ -25,6 +25,7 @@ import com.composeunstyled.theme.ColorScheme
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.designsystem.HermesTheme
+import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.colors
 import kotlinx.serialization.json.JsonObject
@@ -97,10 +98,12 @@ class AssistantInsetsTest {
     }
 
     @Test
-    fun fullRimPulsesToDoubleWidthBeforeSettlingAndRotating() {
+    fun fullRimPulsesToTripleWidthBeforeSettlingAndRotating() {
         compose.mainClock.autoAdvance = false
+        var primary = Color.Unspecified
         compose.setContent {
             HermesTheme(ColorScheme.Light) {
+                primary = Theme[colors][accent]
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("rim")) {
                         AssistantEdge(EdgeMood.Idle, 0f, Modifier.fillMaxSize())
@@ -115,7 +118,14 @@ class AssistantInsetsTest {
         }
         val initial = frame(0)
         val peak = frame(224)
-        val settled = frame(336)
+        val settled = frame(512)
+        val fade = (2 until 110).map { peak[it, peak.height / 2] }
+        assertTrue(fade.map { it.blue }.toSet().size > 40, "Smooth inward fade, not three hard bands")
+        assertTrue(fade.zipWithNext().all { (a, b) -> a.blue >= b.blue }, "Fade recedes to transparent")
+        for (pixel in fade.filter { it.blue > 0.1f }) {
+            assertEquals(primary.red / primary.blue, pixel.red / pixel.blue, 0.04f, "Pulse uses primary, not near-white trail head")
+            assertEquals(primary.green / primary.blue, pixel.green / pixel.blue, 0.04f)
+        }
         fun widths(image: androidx.compose.ui.graphics.PixelMap): List<Int> {
             fun lit(x: Int, y: Int): Boolean = image[x, y].let { maxOf(it.red, it.green, it.blue) > 0.01f }
             return listOf(
@@ -129,7 +139,7 @@ class AssistantInsetsTest {
         val full = widths(peak)
         val resting = widths(settled)
         for (i in full.indices) {
-            assertTrue(full[i] > resting[i] * 1.8f, "Whole rim pulses to twice resting width: $full / $resting")
+            assertTrue(full[i] > resting[i] * 2.8f, "Whole rim pulses to three times resting width: $full / $resting")
             assertTrue(resting[i] > 0)
         }
         assertEquals(1, full.toSet().size, "Every edge lights simultaneously, not a rotating reveal")

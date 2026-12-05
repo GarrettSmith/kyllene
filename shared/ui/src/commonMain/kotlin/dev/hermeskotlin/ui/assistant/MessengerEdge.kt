@@ -17,6 +17,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -26,13 +29,16 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
+import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.designsystem.accent
+import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.LocalAccentPalette
 import dev.hermeskotlin.designsystem.components.LocalGlow
 import dev.hermeskotlin.core.chat.ChatState
 import kotlinx.coroutines.flow.emptyFlow
 
-internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 2f)
+internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 3f)
 
 /** What the edge is saying: the assistant is here, hearing you, at work, or done. */
 internal enum class EdgeMood { Idle, Listening, Working, Answered }
@@ -79,7 +85,7 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
     val reveal = remember { Animatable(0f) }
     var opened by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        reveal.animateTo(2f, tween(220))
+        reveal.animateTo(3f, tween(220))
         reveal.animateTo(1f, tween(320))
         opened = true
     }
@@ -123,6 +129,7 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
         }
     }
 
+    val primary = Theme[colors][accent]
     val edge = LocalAccentPalette.current.edge
     // With the Glow setting off, only the crisp line: the edge still tells what Hermes is doing.
     val layers = if (LocalGlow.current) LAYERS else LAYERS.takeLast(1)
@@ -145,11 +152,25 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
             translate(-center.x, -center.y)
         }
         val corner = CornerRadius(CORNER.toPx())
-        // A soft wide halo under a crisp line, both centred on the screen's edge so only their inner half shows.
+        // Nested translucent strokes produce a continuous inward fade without moving the outer edge.
+        if (opening > 0f) {
+            val width = edgeRevealWidth(layers.first().first.toPx(), reveal.value)
+            if (width > 0f) {
+                // Tint once: repeated low-alpha RGB blending otherwise desaturates the primary.
+                drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint().apply { alpha = opening })
+                for (i in 64 downTo 1) {
+                    drawRoundRect(Color.White, topLeft = Offset.Zero, size = size, cornerRadius = corner,
+                        style = Stroke(width * i / 64f), alpha = 1f / i)
+                }
+                drawRect(primary, blendMode = BlendMode.SrcIn)
+                drawContext.canvas.restore()
+            }
+        }
+        // Preserve the existing rotating profile after the entry pulse has receded.
         for ((width, alpha) in layers) {
             val w = edgeRevealWidth(width.toPx() * (1f + 0.6f * voice), reveal.value)
             if (w <= 0f) continue
-            drawRoundRect(brush, topLeft = Offset.Zero, size = Size(size.width, size.height), cornerRadius = corner, style = Stroke(w), alpha = alpha)
+            drawRoundRect(brush, topLeft = Offset.Zero, size = Size(size.width, size.height), cornerRadius = corner, style = Stroke(w), alpha = alpha * (1f - opening))
         }
     }
 }
