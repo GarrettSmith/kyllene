@@ -40,21 +40,37 @@ class AssistantWindowTest {
     }
 
     @Test
-    fun cardDialogUsesTheWholeDisplayNotTheFloatingThemeWidth() {
+    fun cardDialogKeepsDisplayWidthAndExcludesOnlyStatusFromItsNativeFrame() {
         val native = window
         val dialog = android.app.Dialog(native.context, dev.hermeskotlin.android.R.style.Theme_HeraldAssistant)
         dialog.window!!.attributes = WindowManager.LayoutParams().apply { copyFrom(native.attributes) }
         dialog.setContentView(android.widget.FrameLayout(native.context))
-        dialog.window!!.prepareAssistantWindow()
+        dialog.window!!.prepareAssistantCardWindow()
         assertEquals(WindowManager.LayoutParams.MATCH_PARENT, dialog.window!!.attributes.width)
-        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, dialog.window!!.attributes.height)
+        val metrics = native.context.getSystemService(WindowManager::class.java).maximumWindowMetrics
+        val status = metrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars()).top
+        assertEquals((metrics.bounds.height() - status).coerceAtLeast(1), dialog.window!!.attributes.height)
+        assertEquals(android.view.Gravity.BOTTOM, dialog.window!!.attributes.gravity)
+        assertEquals(native.attributes.type, dialog.window!!.attributes.type)
+        assertTrue(dialog.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0)
+    }
+
+    @Test
+    fun voiceAnchorCannotOverlapStatusBarOrTranslateItsChildren() {
+        val anchor = assistantAnchorLayoutParams(window.attributes)
+        assertEquals(1, anchor.height)
+        assertEquals(android.view.Gravity.BOTTOM, anchor.gravity)
+        assertEquals(0, anchor.windowAnimations)
+        assertTrue(anchor.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+        assertTrue(anchor.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+        assertEquals(0, anchor.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     }
 
     @Test
     fun glowHasItsOwnNonInteractiveUntranslatedWindow() {
         val panel = window
         val glow = assistantEdgeLayoutParams(panel.attributes)
-        assertEquals(panel.attributes.type, glow.type)
+        assertEquals(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL, glow.type)
         assertEquals(panel.attributes.token, glow.token)
         assertEquals(WindowManager.LayoutParams.MATCH_PARENT, glow.width)
         assertEquals(WindowManager.LayoutParams.MATCH_PARENT, glow.height)

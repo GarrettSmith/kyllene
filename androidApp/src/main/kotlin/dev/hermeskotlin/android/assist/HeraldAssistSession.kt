@@ -6,6 +6,7 @@ import android.app.assist.AssistContent
 import android.app.assist.AssistStructure
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -18,6 +19,11 @@ import android.view.WindowManager
 import android.service.voice.VoiceInteractionSession
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.luminance
+import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.designsystem.background
+import dev.hermeskotlin.designsystem.colors
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberUpdatedState
@@ -85,6 +91,7 @@ class HeraldAssistSession(context: Context) :
     private val microphone = mutableStateOf(false)
     private var shown = false
     private var edgeView: ComposeView? = null
+    private var edgeWindow: Dialog? = null
     private var panelWindow: Dialog? = null
 
     /** This call-up's screenshot at full size, to cut circled parts from. */
@@ -114,10 +121,10 @@ class HeraldAssistSession(context: Context) :
 
     override fun onCreateContentView(): View {
         val native = window.window!!
-        // Android pre-adds the session window. Use it for the stationary glow, then add the card
-        // above it: two sibling voice windows, so the card occludes the glow throughout its slide.
         val panelAttributes = WindowManager.LayoutParams().apply { copyFrom(native.attributes) }
-        native.attributes = assistantEdgeLayoutParams(native.attributes)
+        // DisplayPolicy lets every voice window overlapping the status bar replace its appearance,
+        // even when translucent. Keep the voice token at the bottom; attached panels do not claim it.
+        native.attributes = assistantAnchorLayoutParams(native.attributes)
         val edge = ComposeView(window.context).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             setViewTreeLifecycleOwner(this@HeraldAssistSession)
@@ -125,15 +132,22 @@ class HeraldAssistSession(context: Context) :
             setViewTreeViewModelStoreOwner(this@HeraldAssistSession)
         }
         edgeView = edge
+        edgeWindow = Dialog(window.context, R.style.Theme_HeraldAssistant).apply {
+            window!!.attributes = assistantEdgeLayoutParams(panelAttributes)
+            setContentView(edge)
+            window!!.attributes = assistantEdgeLayoutParams(window!!.attributes)
+        }
         panelWindow = object : Dialog(window.context, R.style.Theme_HeraldAssistant) {
             @Deprecated("The session owns assistant Back handling")
             override fun onBackPressed() = this@HeraldAssistSession.onBackPressed()
         }.apply {
-            window!!.attributes = panelAttributes.apply { title = "Herald assistant card" }
+            window!!.attributes = panelAttributes.apply {
+                title = "Herald assistant card"
+            }
             setContentView(createPanelView())
-            window!!.prepareAssistantWindow()
+            window!!.prepareAssistantCardWindow()
         }
-        return edge
+        return android.widget.FrameLayout(window.context)
     }
 
     private fun createPanelView(): View = ComposeView(window.context).apply {
@@ -170,13 +184,27 @@ class HeraldAssistSession(context: Context) :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         get<AppVisibility>().assistantShown(true)
         shown = true
-        panelWindow?.show()
-        showEdge()
+        // onShow precedes the framework's first window.show(); wait for its child-window token.
+        window.window!!.decorView.post {
+            if (!shown) return@post
+            val token = window.window!!.decorView.windowToken
+            edgeWindow?.window?.attributes = edgeWindow!!.window!!.attributes.apply { this.token = token }
+            edgeWindow?.show()
+            panelWindow?.window?.prepareAssistantCardWindow()
+            panelWindow?.show()
+            showEdge()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        panelWindow?.window?.prepareAssistantCardWindow()
     }
 
     override fun onHide() {
         shown = false
         panelWindow?.hide()
+        edgeWindow?.hide()
         removeEdge()
         super.onHide()
         get<AppVisibility>().assistantShown(false)
@@ -220,6 +248,11 @@ class HeraldAssistSession(context: Context) :
 
     @Composable
     private fun EdgeWindow(content: @Composable () -> Unit) {
+        val lightNavigation = Theme[colors][background].luminance() > 0.5f
+        SideEffect {
+            val card = panelWindow?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(card, card.decorView).isAppearanceLightNavigationBars = lightNavigation
+        }
         val parent = rememberCompositionContext()
         val currentContent by rememberUpdatedState(content)
         DisposableEffect(parent) {
@@ -248,6 +281,8 @@ class HeraldAssistSession(context: Context) :
         removeEdge()
         panelWindow?.dismiss()
         panelWindow = null
+        edgeWindow?.dismiss()
+        edgeWindow = null
         edgeView = null
         get<AppVisibility>().assistantShown(false)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
@@ -286,10 +321,22 @@ class HeraldAssistSession(context: Context) :
     }
 }
 
+internal fun assistantAnchorLayoutParams(panel: WindowManager.LayoutParams) =
+    WindowManager.LayoutParams().apply {
+        copyFrom(panel)
+        height = 1
+        gravity = android.view.Gravity.BOTTOM
+        flags = (flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+        windowAnimations = 0
+        title = "Herald assistant anchor"
+    }
+
 internal fun assistantEdgeLayoutParams(panel: WindowManager.LayoutParams) =
     WindowManager.LayoutParams().apply {
-        // A sibling voice window, not an attached subwindow: only the card may translate.
+        // Sibling panels share a stationary token parent; only the card may translate.
         copyFrom(panel)
+        type = WindowManager.LayoutParams.TYPE_APPLICATION_PANEL
         width = WindowManager.LayoutParams.MATCH_PARENT
         height = WindowManager.LayoutParams.MATCH_PARENT
         format = android.graphics.PixelFormat.TRANSLUCENT
@@ -308,6 +355,33 @@ internal fun assistantEdgeLayoutParams(panel: WindowManager.LayoutParams) =
         if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
         title = "Herald assistant edge"
     }
+
+@Suppress("DEPRECATION")
+internal fun Window.prepareAssistantCardWindow() {
+    prepareAssistantWindow()
+    addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR or WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+    // Voice windows ignore status fit-insets on edge-to-edge Android. Bound the native frame,
+    // not its paint, so DisplayPolicy retains the app's status appearance and native exits still run.
+    val manager = context.getSystemService(WindowManager::class.java)
+    val height: Int
+    val status: Int
+    if (Build.VERSION.SDK_INT >= 30) {
+        val metrics = manager.maximumWindowMetrics
+        height = metrics.bounds.height()
+        status = metrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars()).top
+    } else {
+        val metrics = android.util.DisplayMetrics()
+        manager.defaultDisplay.getRealMetrics(metrics)
+        height = metrics.heightPixels
+        val resource = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        status = if (resource != 0) context.resources.getDimensionPixelSize(resource) else 0
+    }
+    attributes = attributes.apply {
+        this.height = (height - status).coerceAtLeast(1)
+        gravity = android.view.Gravity.BOTTOM
+    }
+}
 
 internal fun Window.prepareAssistantWindow() {
     setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
