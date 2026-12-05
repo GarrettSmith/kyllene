@@ -50,10 +50,14 @@ internal fun trailIntensity(t: Float, heads: List<Float>, tail: Float): Float {
     var lit = 0f
     for (head in heads) {
         val behind = ((head - t) % 1f + 1f) % 1f
-        if (behind < tail) {
-            val fade = 1f - behind / tail
-            lit = maxOf(lit, fade * fade)
+        val ahead = 1f - behind
+        // A short leading shoulder avoids a bright-to-dark cliff between adjacent sweep stops.
+        val fade = when {
+            behind < tail -> 1f - behind / tail
+            ahead < tail / 8f -> 1f - ahead / (tail / 8f)
+            else -> 0f
         }
+        lit = maxOf(lit, fade * fade)
     }
     return lit
 }
