@@ -7,6 +7,16 @@ import kotlin.test.assertTrue
 class MessengerEdgeTest {
 
     @Test
+    fun revealGrowsTheStrokeInwardWithoutMovingItsDisplayEdge() {
+        assertEquals(0f, edgeRevealWidth(28f, 0f))
+        assertEquals(14f, edgeRevealWidth(28f, 0.5f))
+        assertEquals(28f, edgeRevealWidth(28f, 1f))
+        assertEquals(28f, edgeRevealWidth(28f, 2f))
+        assertEquals(0f, edgeRevealWidth(28f, -1f))
+    }
+
+
+    @Test
     fun listeningWinsThenWorkThenTheAnswer() {
         assertEquals(EdgeMood.Listening, edgeMood(recording = true, transcribing = false, running = true, answered = true))
         assertEquals(EdgeMood.Working, edgeMood(recording = false, transcribing = true, running = false, answered = false))

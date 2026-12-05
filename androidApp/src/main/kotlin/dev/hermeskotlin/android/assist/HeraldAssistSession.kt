@@ -15,6 +15,11 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.service.voice.VoiceInteractionSession
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCompositionContext
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -77,6 +82,9 @@ class HeraldAssistSession(context: Context) :
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var model: AssistantPanelModel
     private val microphone = mutableStateOf(false)
+    private var shown = false
+    private var edgeView: ComposeView? = null
+    private val windowManager get() = window.window!!.windowManager
 
     /** This call-up's screenshot at full size, to cut circled parts from. */
     @Volatile private var screenshot: Bitmap? = null
@@ -116,6 +124,7 @@ class HeraldAssistSession(context: Context) :
                 onAllowMicrophone = ::askForMicrophone,
                 onOpenScreenSettings = ::openScreenSettings,
                 onClose = ::hide,
+                edgeHost = { EdgeWindow(it) },
             )
         }
     }
@@ -135,9 +144,13 @@ class HeraldAssistSession(context: Context) :
         }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         get<AppVisibility>().assistantShown(true)
+        shown = true
+        showEdge()
     }
 
     override fun onHide() {
+        shown = false
+        removeEdge()
         super.onHide()
         get<AppVisibility>().assistantShown(false)
         model.voice.cancelDictation()
@@ -178,7 +191,47 @@ class HeraldAssistSession(context: Context) :
         if (model.circling.value) model.cancelCircling() else super.onBackPressed()
     }
 
+    @Composable
+    private fun EdgeWindow(content: @Composable () -> Unit) {
+        val parent = rememberCompositionContext()
+        val currentContent by rememberUpdatedState(content)
+        DisposableEffect(parent) {
+            val view = ComposeView(window.context).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                setViewTreeLifecycleOwner(this@HeraldAssistSession)
+                setViewTreeSavedStateRegistryOwner(this@HeraldAssistSession)
+                setViewTreeViewModelStoreOwner(this@HeraldAssistSession)
+                setParentCompositionContext(parent)
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@HeraldAssistSession))
+                setContent { currentContent() }
+            }
+            edgeView = view
+            showEdge()
+            onDispose {
+                removeEdge()
+                edgeView = null
+                view.disposeComposition()
+            }
+        }
+    }
+
+    private fun showEdge() {
+        val view = edgeView ?: return
+        if (shown && !view.isAttachedToWindow) {
+            windowManager.addView(view, assistantEdgeLayoutParams(window.window!!.attributes))
+        }
+    }
+
+    private fun removeEdge() {
+        edgeView?.let { view ->
+            if (view.isAttachedToWindow) windowManager.removeViewImmediate(view)
+            view.disposeComposition()
+        }
+    }
+
     override fun onDestroy() {
+        shown = false
+        removeEdge()
         get<AppVisibility>().assistantShown(false)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         model.close()
@@ -215,6 +268,24 @@ class HeraldAssistSession(context: Context) :
         hide()
     }
 }
+
+internal fun assistantEdgeLayoutParams(panel: WindowManager.LayoutParams) =
+    WindowManager.LayoutParams().apply {
+        // A sibling voice window, not an attached subwindow: only the card may translate.
+        copyFrom(panel)
+        width = WindowManager.LayoutParams.MATCH_PARENT
+        height = WindowManager.LayoutParams.MATCH_PARENT
+        format = android.graphics.PixelFormat.TRANSLUCENT
+        flags = WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        windowAnimations = 0
+        softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
+        title = "Herald assistant edge"
+    }
 
 internal fun Window.prepareAssistantWindow() {
     WindowCompat.setDecorFitsSystemWindows(this, false)

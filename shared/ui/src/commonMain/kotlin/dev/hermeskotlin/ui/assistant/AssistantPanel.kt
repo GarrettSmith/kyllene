@@ -161,6 +161,7 @@ fun AssistantPanel(
     /** The system's assistant settings, where the screen is shared with the assistant or not. */
     onOpenScreenSettings: () -> Unit,
     onClose: () -> Unit,
+    edgeHost: @Composable (@Composable () -> Unit) -> Unit = { it() },
 ) {
     val settings = koinInject<SettingsStore>().settings.collectAsState().value ?: return
     val dark = when (settings.theme) {
@@ -183,7 +184,7 @@ fun AssistantPanel(
             LocalGlow provides settings.glow,
             LocalDensity provides Density(density.density, density.fontScale * settings.textSize.scale),
         ) {
-            ProvideAppWords { Panel(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose) }
+            ProvideAppWords { Panel(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose, edgeHost) }
         }
     }
 }
@@ -197,16 +198,16 @@ private fun Panel(
     onAllowMicrophone: () -> Unit,
     onOpenScreenSettings: () -> Unit,
     onClose: () -> Unit,
+    edgeHost: @Composable (@Composable () -> Unit) -> Unit,
 ) {
-    // Android dims behind its sliding window; previews supply their own backdrop.
+    // Android dims behind the card; the edge has an independent, stationary animation owner.
+    edgeHost { MessengerEdge(model, Modifier.fillMaxSize()) }
     AssistantBackdrop(onClose, dimmed = false) {
         val circling by model.circling.collectAsState()
         if (circling) {
             val screen by model.screen.collectAsState()
             CircleOverlay(screen, onCircled = model::circled, onCancel = model::cancelCircling)
-            MessengerEdge(model, Modifier.fillMaxSize())
         } else {
-            MessengerEdge(model, Modifier.fillMaxSize())
             Card(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose)
         }
     }

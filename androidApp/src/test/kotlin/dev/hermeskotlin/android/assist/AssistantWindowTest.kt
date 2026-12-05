@@ -38,6 +38,24 @@ class AssistantWindowTest {
     }
 
     @Test
+    fun glowHasItsOwnNonInteractiveUntranslatedWindow() {
+        val panel = window
+        val glow = assistantEdgeLayoutParams(panel.attributes)
+        assertEquals(panel.attributes.type, glow.type)
+        assertEquals(panel.attributes.token, glow.token)
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, glow.width)
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, glow.height)
+        assertTrue(glow.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+        assertTrue(glow.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+        assertTrue(glow.flags and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM != 0)
+        assertEquals(android.graphics.PixelFormat.TRANSLUCENT, glow.format)
+        assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING, glow.softInputMode)
+        assertEquals(0, glow.fitInsetsTypes)
+        assertEquals(0, glow.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        assertEquals(0, glow.windowAnimations)
+    }
+
+    @Test
     fun everyWindowShowAndHideSlidesThroughAnIntermediatePosition() {
         val window = window
         val attributes = window.context.obtainStyledAttributes(
