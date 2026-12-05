@@ -30,7 +30,7 @@ import dev.hermeskotlin.designsystem.components.LocalGlow
 import dev.hermeskotlin.core.chat.ChatState
 import kotlinx.coroutines.flow.emptyFlow
 
-internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 6f)
+internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 12f)
 
 /** What the edge is saying: the assistant is here, hearing you, at work, or done. */
 internal enum class EdgeMood { Idle, Listening, Working, Answered }
@@ -80,7 +80,7 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
 internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(CORNER)) {
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        reveal.animateTo(6f, tween(140))
+        reveal.animateTo(12f, tween(140))
         reveal.animateTo(1f, tween(320))
     }
 

@@ -191,7 +191,7 @@ class HeraldAssistSession(context: Context) :
             edgeWindow?.window?.attributes = edgeWindow!!.window!!.attributes.apply { this.token = token }
             edgeWindow?.show()
             panelWindow?.window?.prepareAssistantCardWindow()
-            panelWindow?.show()
+            panelWindow?.showAssistantPanel()
             showEdge()
         }
     }
@@ -319,6 +319,13 @@ class HeraldAssistSession(context: Context) :
         context.startActivity(intent)
         hide()
     }
+}
+
+internal fun Dialog.showAssistantPanel() {
+    val opening = !isShowing
+    show()
+    // Native view feedback respects Android's touch-feedback setting; never force vibration.
+    if (opening) window?.decorView?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
 }
 
 internal fun assistantAnchorLayoutParams(panel: WindowManager.LayoutParams) =
