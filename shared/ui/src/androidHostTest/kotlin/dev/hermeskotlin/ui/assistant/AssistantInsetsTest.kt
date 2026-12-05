@@ -15,6 +15,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
@@ -103,7 +104,10 @@ class AssistantInsetsTest {
         var primary = Color.Unspecified
         compose.setContent {
             HermesTheme(ColorScheme.Light) {
-                primary = Theme[colors][accent]
+                primary = matchEdgeLuminance(Theme[colors][accent], androidx.compose.ui.graphics.lerp(
+                    dev.hermeskotlin.designsystem.AccentPalette.Blue.edge.bright,
+                    dev.hermeskotlin.designsystem.AccentPalette.Blue.edge.head, 0.25f,
+                ))
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("rim")) {
                         AssistantEdge(EdgeMood.Idle, 0f, Modifier.fillMaxSize())
@@ -146,6 +150,34 @@ class AssistantInsetsTest {
         val before = frame(300)
         val after = frame(1_000)
         assertTrue((0 until before.height).any { before[2, it] != after[2, it] }, "Rotation starts after the pulse")
+    }
+
+    @Test
+    fun broadPeakMatchesSpinningHighlightWithoutADimHandoff() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            HermesTheme(ColorScheme.Light) {
+                Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("rim")) {
+                    AssistantEdge(EdgeMood.Idle, 0f, Modifier.fillMaxSize())
+                }
+            }
+        }
+        fun peak(after: Long): Float {
+            compose.mainClock.advanceTimeBy(after)
+            compose.waitForIdle()
+            val image = compose.onNodeWithTag("rim").captureToImage().toPixelMap()
+            return (image.height / 4 until image.height * 3 / 4).maxOf { y ->
+                maxOf(image[1, y].luminance(), image[image.width - 2, y].luminance())
+            }
+        }
+        peak(0)
+        val broad = peak(224)
+        val handoff = List(20) { peak(16) }
+        val spinning = List(20) { peak(32) }.max()
+        println("Native luminance broad=$broad handoff=$handoff spinning=$spinning clock=${compose.mainClock.currentTime}")
+        assertTrue(spinning > 0.2f, "Spinning highlight must actually render: $spinning (broad $broad)")
+        assertEquals(spinning, broad, 0.015f, "Broad peak must match the native spinning highlight")
+        assertTrue(handoff.min() >= minOf(broad, spinning) - 0.025f, "No composite dim dip: $broad / $handoff / $spinning")
     }
 
     private object NoActions : AssistantActions {
