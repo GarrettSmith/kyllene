@@ -887,6 +887,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
                     if (app.openReportChat(chat, launch = profileRoster?.takeIf { it.launchKnown }?.launch)) closeDrawerToChat()
                 },
                 mainPage = mainPage,
+                onRestoreSubscriptionUsage = { if (!sidebar.isOpen) sidebar.open() },
                 shownChats = shownChats,
             )
         },
