@@ -26,7 +26,6 @@ import com.composeunstyled.theme.ColorScheme
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.designsystem.HermesTheme
-import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.colors
 import kotlinx.serialization.json.JsonObject
@@ -99,61 +98,7 @@ class AssistantInsetsTest {
     }
 
     @Test
-    fun fullRimPulsesToTripleWidthBeforeSettlingAndRotating() {
-        compose.mainClock.autoAdvance = false
-        var primary = Color.Unspecified
-        compose.setContent {
-            HermesTheme(ColorScheme.Light) {
-                primary = matchEdgeLuminance(Theme[colors][accent], androidx.compose.ui.graphics.lerp(
-                    dev.hermeskotlin.designsystem.AccentPalette.Blue.edge.bright,
-                    dev.hermeskotlin.designsystem.AccentPalette.Blue.edge.head, 0.25f,
-                ))
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("rim")) {
-                        AssistantEdge(EdgeMood.Idle, 0f, Modifier.fillMaxSize())
-                    }
-                }
-            }
-        }
-        fun frame(after: Long): androidx.compose.ui.graphics.PixelMap {
-            compose.mainClock.advanceTimeBy(after)
-            compose.waitForIdle()
-            return compose.onNodeWithTag("rim").captureToImage().toPixelMap()
-        }
-        val initial = frame(0)
-        val peak = frame(224)
-        val settled = frame(512)
-        val fade = (2 until 110).map { peak[it, peak.height / 2] }
-        assertTrue(fade.map { it.blue }.toSet().size > 40, "Smooth inward fade, not three hard bands")
-        assertTrue(fade.zipWithNext().all { (a, b) -> a.blue >= b.blue }, "Fade recedes to transparent")
-        for (pixel in fade.filter { it.blue > 0.1f }) {
-            assertEquals(primary.red / primary.blue, pixel.red / pixel.blue, 0.04f, "Pulse uses primary, not near-white trail head")
-            assertEquals(primary.green / primary.blue, pixel.green / pixel.blue, 0.04f)
-        }
-        fun widths(image: androidx.compose.ui.graphics.PixelMap): List<Int> {
-            fun lit(x: Int, y: Int): Boolean = image[x, y].let { maxOf(it.red, it.green, it.blue) > 0.01f }
-            return listOf(
-                (0 until 120).count { lit(it, image.height / 2) },
-                (0 until 120).count { lit(image.width - 1 - it, image.height / 2) },
-                (0 until 120).count { lit(image.width / 2, it) },
-                (0 until 120).count { lit(image.width / 2, image.height - 1 - it) },
-            )
-        }
-        assertTrue(widths(initial).all { it == 0 }, "No hairline before entry: ${widths(initial)}, center=${initial[initial.width / 2, initial.height / 2]}, edge=${initial[0, initial.height / 2]}, clock=${compose.mainClock.currentTime}")
-        val full = widths(peak)
-        val resting = widths(settled)
-        for (i in full.indices) {
-            assertTrue(full[i] > resting[i] * 2.8f, "Whole rim pulses to three times resting width: $full / $resting")
-            assertTrue(resting[i] > 0)
-        }
-        assertEquals(1, full.toSet().size, "Every edge lights simultaneously, not a rotating reveal")
-        val before = frame(300)
-        val after = frame(1_000)
-        assertTrue((0 until before.height).any { before[2, it] != after[2, it] }, "Rotation starts after the pulse")
-    }
-
-    @Test
-    fun broadPeakMatchesSpinningHighlightWithoutADimHandoff() {
+    fun spinningProfileGrowsQuicklyThenSettlesWithoutAStaticPulse() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             HermesTheme(ColorScheme.Light) {
@@ -162,22 +107,29 @@ class AssistantInsetsTest {
                 }
             }
         }
-        fun peak(after: Long): Float {
+        fun frame(after: Long): androidx.compose.ui.graphics.PixelMap {
             compose.mainClock.advanceTimeBy(after)
             compose.waitForIdle()
-            val image = compose.onNodeWithTag("rim").captureToImage().toPixelMap()
-            return (image.height / 4 until image.height * 3 / 4).maxOf { y ->
-                maxOf(image[1, y].luminance(), image[image.width - 2, y].luminance())
-            }
+            return compose.onNodeWithTag("rim").captureToImage().toPixelMap()
         }
-        peak(0)
-        val broad = peak(224)
-        val handoff = List(20) { peak(16) }
-        val spinning = List(20) { peak(32) }.max()
-        println("Native luminance broad=$broad handoff=$handoff spinning=$spinning clock=${compose.mainClock.currentTime}")
-        assertTrue(spinning > 0.2f, "Spinning highlight must actually render: $spinning (broad $broad)")
-        assertEquals(spinning, broad, 0.015f, "Broad peak must match the native spinning highlight")
-        assertTrue(handoff.min() >= minOf(broad, spinning) - 0.025f, "No composite dim dip: $broad / $handoff / $spinning")
+        fun width(image: androidx.compose.ui.graphics.PixelMap): Int =
+            (0 until 180).count { x -> (image.height / 4 until image.height * 3 / 4).any { y -> image[x, y].blue > 0.01f } }
+        fun profile(image: androidx.compose.ui.graphics.PixelMap): List<Float> =
+            (image.height / 4 until image.height * 3 / 4).map { y -> image[1, y].luminance() }
+        val initial = frame(0)
+        val growing = frame(48)
+        val peak = frame(112)
+        val returning = frame(160)
+        val settled = frame(160)
+        assertEquals(0, width(initial), "No zero-width hairline")
+        assertTrue(width(growing) > 0, "Visible growth from the edge")
+        assertTrue(profile(growing).let { it.max() - it.min() } > 0.04f, "First visible entry uses the spinning highlight, not a uniform pulse")
+        assertTrue(profile(peak).let { it.max() - it.min() } > 0.04f, "Peak retains the spinning profile")
+        assertTrue(width(peak) > width(settled) * 2.8f, "Prior triple-width peak reached within 160ms: ${width(growing)}, ${width(peak)}, ${width(returning)}, ${width(settled)}")
+        assertTrue(width(returning) in (width(settled) + 1) until width(peak), "Smooth return through intermediate widths")
+        val before = frame(32)
+        val after = frame(160)
+        assertTrue(profile(before) != profile(after), "Rotation continues through settling")
     }
 
     private object NoActions : AssistantActions {
