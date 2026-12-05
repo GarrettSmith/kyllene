@@ -36,6 +36,25 @@ class MessengerEdgeTest {
     }
 
     @Test
+    fun theHeadFallsOffContinuouslyOnBothSidesIncludingTheSweepSeam() {
+        for (head in listOf(0f, 0.5f)) {
+            val heads = listOf(head)
+            assertEquals(1f, trailIntensity(head, heads, 0.32f))
+            val samples = (-16..16).map { step ->
+                trailIntensity((head + step / 720f + 1f) % 1f, heads, 0.32f)
+            }
+            assertTrue(samples.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) < 0.1f },
+                "No near-full-brightness jump at the head or sweep seam: $samples")
+            val sweepStops = (-2..4).map { step ->
+                trailIntensity((head + step / 72f + 1f) % 1f, heads, 0.32f)
+            }
+            assertTrue(sweepStops.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) < 0.6f },
+                "The renderer's 72-stop grid must resolve the leading shoulder: $sweepStops")
+            assertEquals(0f, trailIntensity((head + 0.05f) % 1f, heads, 0.32f))
+        }
+    }
+
+    @Test
     fun theTrailWrapsPastTheStart() {
         assertTrue(trailIntensity(0.95f, listOf(0.05f), tail = 0.2f) > 0f)
     }
