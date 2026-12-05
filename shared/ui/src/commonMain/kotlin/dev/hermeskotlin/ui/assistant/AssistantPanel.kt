@@ -322,8 +322,8 @@ internal fun AssistantCard(
 ) {
     // Rounded as the composer is, the app's largest radius.
     val shape = RoundedCornerShape(topStart = Theme[radii][radiusXLarge], topEnd = Theme[radii][radiusXLarge])
-    // Reserve the safe area outside the painted card, once; IME padding consumes the nav overlap.
-    BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).imePadding()) {
+    // Lift the painted card above the IME; reserve navigation space inside its background.
+    BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
         val maxCard = maxHeight * 0.75f
         Column(
             Modifier
@@ -335,6 +335,7 @@ internal fun AssistantCard(
                 .border(1.dp, Theme[colors][stroke], shape)
                 // The card itself doesn't close the panel.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
         ) {
             val connected = state.connected
