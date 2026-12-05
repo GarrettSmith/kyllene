@@ -26,6 +26,8 @@ class AssistantWindowTest {
     @Suppress("DEPRECATION") // These are the window's compatibility values, including on API 30.
     fun theWindowOwnsAStationaryDimAndTransparentSystemBars() {
         val window = window
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, window.attributes.width)
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, window.attributes.height)
         assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0)
         assertEquals(0.18f, window.attributes.dimAmount)
         assertEquals(Color.TRANSPARENT, window.navigationBarColor)
@@ -35,6 +37,17 @@ class AssistantWindowTest {
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
             window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST,
         )
+    }
+
+    @Test
+    fun cardDialogUsesTheWholeDisplayNotTheFloatingThemeWidth() {
+        val native = window
+        val dialog = android.app.Dialog(native.context, dev.hermeskotlin.android.R.style.Theme_HeraldAssistant)
+        dialog.window!!.attributes = WindowManager.LayoutParams().apply { copyFrom(native.attributes) }
+        dialog.setContentView(android.widget.FrameLayout(native.context))
+        dialog.window!!.prepareAssistantWindow()
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, dialog.window!!.attributes.width)
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, dialog.window!!.attributes.height)
     }
 
     @Test
@@ -51,6 +64,7 @@ class AssistantWindowTest {
         assertEquals(android.graphics.PixelFormat.TRANSLUCENT, glow.format)
         assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING, glow.softInputMode)
         assertEquals(0, glow.fitInsetsTypes)
+        assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS, glow.layoutInDisplayCutoutMode)
         assertEquals(0, glow.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         assertEquals(0, glow.windowAnimations)
     }

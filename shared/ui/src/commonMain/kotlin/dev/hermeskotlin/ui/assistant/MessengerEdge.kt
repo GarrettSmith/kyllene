@@ -9,6 +9,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
@@ -19,6 +21,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
@@ -28,7 +32,7 @@ import dev.hermeskotlin.designsystem.components.LocalGlow
 import dev.hermeskotlin.core.chat.ChatState
 import kotlinx.coroutines.flow.emptyFlow
 
-internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 1f)
+internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 2f)
 
 /** What the edge is saying: the assistant is here, hearing you, at work, or done. */
 internal enum class EdgeMood { Idle, Listening, Working, Answered }
@@ -63,15 +67,23 @@ internal fun trailIntensity(t: Float, heads: List<Float>, tail: Float): Float {
  */
 @Composable
 internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modifier) {
-    val reveal = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        reveal.snapTo(0f)
-        reveal.animateTo(1f, tween(220))
-    }
     val dictation by model.voice.dictation.collectAsState()
     val session by model.session.collectAsState()
     val state by (session?.state ?: remember { emptyFlow() }).collectAsState(ChatState())
     val mood = edgeMood(dictation.recording, dictation.transcribing, state.running, state.hasConversation && !state.running)
+    AssistantEdge(mood, dictation.level, modifier)
+}
+
+@Composable
+internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Modifier) {
+    val reveal = remember { Animatable(0f) }
+    var opened by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        reveal.animateTo(2f, tween(220))
+        reveal.animateTo(1f, tween(320))
+        opened = true
+    }
+    val opening by animateFloatAsState(if (opened) 0f else 1f, tween(180))
 
     // Laps per second; the brightness of the trail; how much of the unlit rim still shows.
     val speed by animateFloatAsState(
@@ -83,7 +95,7 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
         },
         tween(600),
     )
-    val voice by animateFloatAsState(if (mood == EdgeMood.Listening) dictation.level else 0f, tween(120))
+    val voice by animateFloatAsState(if (mood == EdgeMood.Listening) level else 0f, tween(120))
     val glow by animateFloatAsState(
         when (mood) {
             EdgeMood.Idle -> 0.7f
@@ -97,7 +109,8 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
 
     val phase = remember { mutableFloatStateOf(0f) }
     val currentSpeed by rememberUpdatedState(speed)
-    LaunchedEffect(Unit) {
+    LaunchedEffect(opened) {
+        if (!opened) return@LaunchedEffect
         val motionScale = coroutineContext[MotionDurationScale]
         var last = withFrameNanos { it }
         while (true) {
@@ -113,15 +126,24 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
     val edge = LocalAccentPalette.current.edge
     // With the Glow setting off, only the crisp line: the edge still tells what Hermes is doing.
     val layers = if (LocalGlow.current) LAYERS else LAYERS.takeLast(1)
-    Canvas(modifier) {
-        val heads = listOf(phase.floatValue, (phase.floatValue + 0.5f) % 1f)
+    // Keep the profile fixed and rotate its shader, not sampled heads through a fixed angular grid.
+    // Re-sampling a sharp head at 72 stops made it jump between those stops during rotation.
+    val brush = remember(edge.deep, edge.bright, edge.head, glow, rim, opening) {
+        val heads = listOf(0f, 0.5f)
         val stops = Array(STOPS + 1) { i ->
             val t = i / STOPS.toFloat()
-            val lit = trailIntensity(t, heads, TAIL) * glow
+            val lit = opening + (1f - opening) * trailIntensity(t, heads, TAIL) * glow
             val color = if (lit > 0.6f) lerp(edge.bright, edge.head, (lit - 0.6f) / 0.4f) else lerp(edge.deep, edge.bright, lit / 0.6f)
             t to color.copy(alpha = (rim + (1f - rim) * lit).coerceIn(0f, 1f))
         }
-        val brush = Brush.sweepGradient(*stops, center = center)
+        Brush.sweepGradient(*stops) as ShaderBrush
+    }
+    Canvas(modifier) {
+        brush.transform = Matrix().apply {
+            translate(center.x, center.y)
+            rotateZ(phase.floatValue * 360f)
+            translate(-center.x, -center.y)
+        }
         val corner = CornerRadius(CORNER.toPx())
         // A soft wide halo under a crisp line, both centred on the screen's edge so only their inner half shows.
         for ((width, alpha) in layers) {
