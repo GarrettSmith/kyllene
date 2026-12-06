@@ -23,11 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.background
-import dev.hermeskotlin.designsystem.LocalAccentPalette
-import dev.hermeskotlin.designsystem.components.LocalGlow
 import dev.hermeskotlin.designsystem.colors
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCompositionContext
@@ -37,7 +34,6 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -101,7 +97,6 @@ class HeraldAssistSession(context: Context) :
     private var backdrop: AssistantBackdropView? = null
     private var panelWindow: Dialog? = null
     private var showGeneration = 0
-    private var cardTop: Float? = null
 
     /** This call-up's screenshot at full size, to cut circled parts from. */
     @Volatile private var screenshot: Bitmap? = null
@@ -153,6 +148,10 @@ class HeraldAssistSession(context: Context) :
                 addView(edge, android.widget.FrameLayout.LayoutParams(-1, -1))
             })
             window!!.attributes = assistantEdgeLayoutParams(window!!.attributes)
+            // This sibling is visible before the sliding card. Its decor must neither paint
+            // a legacy/contrast navigation scrim nor inset the backdrop away from navigation.
+            WindowCompat.setDecorFitsSystemWindows(window!!, false)
+            if (Build.VERSION.SDK_INT >= 29) window!!.isNavigationBarContrastEnforced = false
         }
         panelWindow = AssistantPanelDialog(window.context) { this@HeraldAssistSession.onBackPressed() }.apply {
             window!!.attributes = panelAttributes.apply {
@@ -184,33 +183,8 @@ class HeraldAssistSession(context: Context) :
                 onOpenScreenSettings = ::openScreenSettings,
                 onClose = ::hide,
                 edgeHost = { EdgeWindow(it) },
-                onCardTop = ::updateCardTop,
             )
         }
-    }
-
-    private fun updateCardTop(top: Float?) {
-        cardTop = top
-        val dim = backdrop ?: return
-        val decor = panelWindow?.window?.decorView ?: return
-        val cardScreen = IntArray(2)
-        val cardWindow = IntArray(2)
-        val edgeScreen = IntArray(2)
-        decor.getLocationOnScreen(cardScreen)
-        decor.getLocationInWindow(cardWindow)
-        dim.getLocationOnScreen(edgeScreen)
-        // Compose measures the settled card. WM translates only its surface during entry/exit.
-        // Map sibling windows explicitly: the card excludes status space, the backdrop does not.
-        val manager = context.getSystemService(WindowManager::class.java)
-        val displayHeight = if (Build.VERSION.SDK_INT >= 30) {
-            manager.maximumWindowMetrics.bounds.height().toFloat()
-        } else {
-            val metrics = android.util.DisplayMetrics()
-            @Suppress("DEPRECATION")
-            manager.defaultDisplay.getRealMetrics(metrics)
-            metrics.heightPixels.toFloat()
-        }
-        dim.setPanelTop(top?.let { it + cardScreen[1] - cardWindow[1] - edgeScreen[1] }, displayHeight)
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
@@ -241,11 +215,6 @@ class HeraldAssistSession(context: Context) :
             backdrop?.open()
             panelWindow?.window?.prepareAssistantCardWindow()
             panelWindow?.show()
-            // A retained composition may not remeasure on show. Sample after both sibling
-            // windows are laid out, including on reopen, rather than guessing a window top.
-            panelWindow?.window?.decorView?.doOnPreDraw {
-                if (shown && generation == showGeneration) updateCardTop(cardTop)
-            }
             showEdge()
         }
     }
@@ -303,11 +272,7 @@ class HeraldAssistSession(context: Context) :
     @Composable
     private fun EdgeWindow(content: @Composable () -> Unit) {
         val lightNavigation = Theme[colors][background].luminance() > 0.5f
-        // Same base accent as the outline's rim in both themes, not its bright head.
-        val accent = LocalAccentPalette.current.light.accent.toArgb()
-        val glow = LocalGlow.current
         SideEffect {
-            backdrop?.setAccent(accent, glow)
             val card = panelWindow?.window ?: return@SideEffect
             WindowCompat.getInsetsController(card, card.decorView).isAppearanceLightNavigationBars = lightNavigation
         }
@@ -465,7 +430,8 @@ internal fun assistantEdgeLayoutParams(panel: WindowManager.LayoutParams) =
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
         windowAnimations = R.style.Animation_HeraldAssistantEdge
         softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         if (Build.VERSION.SDK_INT >= 28) {
@@ -516,6 +482,9 @@ internal fun Window.fitAssistantCardFrame() {
 internal fun Window.prepareAssistantWindow() {
     setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
     WindowCompat.setDecorFitsSystemWindows(this, false)
+    // VoiceInteractionSession's anchor can arrive without this theme flag too. Transparent
+    // bar colours alone still select DecorView's black legacy navigation background.
+    addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
     if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
     // The stationary backdrop paints the sweep; native dim would darken the whole app at once.
     clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
