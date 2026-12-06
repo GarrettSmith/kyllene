@@ -7,6 +7,7 @@ import android.os.Build
 import android.view.WindowManager
 import android.view.animation.AnimationUtils
 import android.view.animation.Transformation
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,18 +19,104 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30, 35], application = Application::class)
 class AssistantWindowTest {
+    @Test
+    fun stationaryCompositionRootHasTheSessionOwnersBeforeAttachment() {
+        val session = HeraldAssistSession(RuntimeEnvironment.getApplication())
+        session.onCreateContentView()
+        val field = HeraldAssistSession::class.java.getDeclaredField("edgeWindow").apply { isAccessible = true }
+        val dialog = field.get(session) as android.app.Dialog
+        val content = dialog.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+        assertEquals(session, content.findViewTreeLifecycleOwner())
+    }
+
+    @Test
+    @Config(sdk = [28, 33, 35])
+    fun dialogBackDispatcherUsesTheSessionActionAcrossRepeatedShows() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        var circling = true
+        var closes = 0
+        val dialog = AssistantPanelDialog(activity) { if (circling) circling = false else closes++ }
+        try {
+            dialog.show()
+            dialog.onBackPressedDispatcher.onBackPressed()
+            assertEquals(false, circling)
+            assertEquals(0, closes)
+            dialog.onBackPressedDispatcher.onBackPressed()
+            assertEquals(1, closes)
+            dialog.hide()
+            dialog.show()
+            dialog.onBackPressedDispatcher.onBackPressed()
+            assertEquals(2, closes)
+        } finally {
+            dialog.dismiss()
+        }
+    }
+
+    @Test
+    @Config(sdk = [26, 27, 28, 29])
+    @Suppress("DEPRECATION")
+    fun legacyCardFrameUsesThePublicDisplayFrameWithoutReservingNavigationTwice() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val dialog = AssistantPanelDialog(activity)
+        try {
+            dialog.show()
+            val window = dialog.window!!
+            val frame = android.graphics.Rect()
+            window.decorView.getWindowVisibleDisplayFrame(frame)
+            val metrics = android.util.DisplayMetrics()
+            activity.windowManager.defaultDisplay.getRealMetrics(metrics)
+            window.prepareAssistantCardWindow()
+            assertEquals((metrics.heightPixels - frame.top).coerceAtLeast(1), window.attributes.height)
+            val height = window.attributes.height
+            window.fitAssistantCardFrame()
+            assertEquals(height, window.attributes.height)
+        } finally {
+            dialog.dismiss()
+        }
+    }
+
+    @Test
+    @Config(sdk = [26, 27, 28, 29])
+    fun edgeWindowUsesOnlyCutoutApisAvailableOnTheDevice() {
+        val glow = assistantEdgeLayoutParams(WindowManager.LayoutParams())
+        if (Build.VERSION.SDK_INT >= 28) {
+            assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES, glow.layoutInDisplayCutoutMode)
+        }
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, glow.height)
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun hiddenLegacyDialogGivesFeedbackOnEveryOpening() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val dialog = AssistantPanelDialog(activity)
+        val decor = dialog.window!!.decorView
+        val clock = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        try {
+            repeat(2) {
+                decor.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                dialog.show()
+                clock.idleFor(java.time.Duration.ofMillis(1000))
+                assertEquals(android.view.HapticFeedbackConstants.LONG_PRESS,
+                    org.robolectric.Shadows.shadowOf(decor).lastHapticFeedbackPerformed())
+                dialog.hide()
+            }
+        } finally {
+            dialog.dismiss()
+        }
+    }
+
     private val window get() = HeraldAssistSession(RuntimeEnvironment.getApplication()).window.window!!.apply {
         prepareAssistantWindow()
     }
 
     @Test
     @Suppress("DEPRECATION") // These are the window's compatibility values, including on API 30.
-    fun theWindowOwnsAStationaryDimAndTransparentSystemBars() {
+    fun theWindowLeavesDimToTheBackdropAndKeepsTransparentSystemBars() {
         val window = window
         assertEquals(WindowManager.LayoutParams.MATCH_PARENT, window.attributes.width)
         assertEquals(WindowManager.LayoutParams.MATCH_PARENT, window.attributes.height)
-        assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0)
-        assertEquals(0.18f, window.attributes.dimAmount)
+        assertEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         assertEquals(Color.TRANSPARENT, window.navigationBarColor)
         assertEquals(Color.TRANSPARENT, window.statusBarColor)
         if (Build.VERSION.SDK_INT >= 29) assertEquals(false, window.isNavigationBarContrastEnforced)
@@ -52,7 +139,7 @@ class AssistantWindowTest {
         assertEquals((metrics.bounds.height() - status).coerceAtLeast(1), dialog.window!!.attributes.height)
         assertEquals(android.view.Gravity.BOTTOM, dialog.window!!.attributes.gravity)
         assertEquals(native.attributes.type, dialog.window!!.attributes.type)
-        assertTrue(dialog.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0)
+        assertEquals(0, dialog.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     }
 
     @Test
@@ -60,7 +147,7 @@ class AssistantWindowTest {
         val anchor = assistantAnchorLayoutParams(window.attributes)
         assertEquals(1, anchor.height)
         assertEquals(android.view.Gravity.BOTTOM, anchor.gravity)
-        assertEquals(0, anchor.windowAnimations)
+        assertTrue(anchor.windowAnimations != 0, "The token parent must survive its children's native exit")
         assertTrue(anchor.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
         assertTrue(anchor.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
         assertEquals(0, anchor.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
@@ -82,7 +169,7 @@ class AssistantWindowTest {
         assertEquals(0, glow.fitInsetsTypes)
         assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS, glow.layoutInDisplayCutoutMode)
         assertEquals(0, glow.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        assertEquals(0, glow.windowAnimations)
+        assertTrue(glow.windowAnimations != 0, "The noninteractive glow needs its own native exit")
     }
 
     @Test

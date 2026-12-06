@@ -17,6 +17,13 @@ import kotlin.test.assertEquals
 @Config(sdk = [35])
 class AssistantEdgeShapeTest {
     @Test
+    @Config(sdk = [26, 27, 28, 29, 35])
+    fun smoothFalloffRequiresNestedHardwareShaderSupport() {
+        assertEquals(android.os.Build.VERSION.SDK_INT >= 28, supportsSmoothEdgeFalloff())
+        checkContour(null, Offset.Zero, FloatArray(8) { 36f })
+    }
+
+    @Test
     fun hardwareCornersKeepIndependentPixelRadiiAndRemoveTheViewOrigin() {
         val insets = WindowInsets.Builder()
         val radii = intArrayOf(20, 40, 60, 80)

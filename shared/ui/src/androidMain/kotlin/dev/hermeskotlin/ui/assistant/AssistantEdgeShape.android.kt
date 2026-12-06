@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
+internal actual fun supportsSmoothEdgeFalloff(): Boolean = Build.VERSION.SDK_INT >= 28
+
 @Composable
 internal actual fun assistantEdgeShape(): Shape {
     val view = LocalView.current

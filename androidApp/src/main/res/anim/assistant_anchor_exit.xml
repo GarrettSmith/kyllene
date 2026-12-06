@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The invisible 1px token parent outlives its child's two-frame settlement + 300ms exit.
+     WindowManager scales this with the other native transitions, including zero. -->
+<alpha xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="400"
+    android:fromAlpha="1"
+    android:toAlpha="1" />

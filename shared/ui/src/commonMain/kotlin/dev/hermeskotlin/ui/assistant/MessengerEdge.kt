@@ -154,7 +154,14 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
                     EdgeCorner(androidx.compose.ui.geometry.Offset(r.left + r.bottomLeftCornerRadius.x, r.bottom - r.bottomLeftCornerRadius.y), r.bottomLeftCornerRadius.x),
                 )
             }
-            drawEdgeFalloff(brush, outline, corners, scale)
+            if (supportsSmoothEdgeFalloff()) drawEdgeFalloff(brush, outline, corners, scale)
+            else {
+                // Android 8's hardware renderer cannot nest ComposeShaders.
+                for ((width, alpha) in listOf(28.dp to 0.18f, 12.dp to 0.4f, 4.dp to 1f)) {
+                    val w = width.toPx() * scale
+                    if (w > 0f) drawOutline(outline, brush, alpha = alpha, style = Stroke(w))
+                }
+            }
         } else {
             val w = edgeRevealWidth(4.dp.toPx() * (1f + 0.6f * voice), reveal.value)
             if (w > 0f) drawOutline(outline, brush, style = Stroke(w))
@@ -164,6 +171,8 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
 
 @Composable
 internal expect fun assistantEdgeShape(): Shape
+
+internal expect fun supportsSmoothEdgeFalloff(): Boolean
 
 private fun edgeColor(edge: EdgeColors, lit: Float): Color =
     if (lit > 0.6f) lerp(edge.bright, edge.head, (lit - 0.6f) / 0.4f) else lerp(edge.deep, edge.bright, lit / 0.6f)

@@ -17,6 +17,8 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.service.voice.VoiceInteractionSession
+import androidx.activity.ComponentDialog
+import androidx.activity.OnBackPressedCallback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -92,6 +94,7 @@ class HeraldAssistSession(context: Context) :
     private var shown = false
     private var edgeView: ComposeView? = null
     private var edgeWindow: Dialog? = null
+    private var backdrop: AssistantBackdropView? = null
     private var panelWindow: Dialog? = null
     private var showGeneration = 0
 
@@ -133,20 +136,31 @@ class HeraldAssistSession(context: Context) :
             setViewTreeViewModelStoreOwner(this@HeraldAssistSession)
         }
         edgeView = edge
-        edgeWindow = Dialog(window.context, R.style.Theme_HeraldAssistant).apply {
+        val dim = AssistantBackdropView(window.context)
+        backdrop = dim
+        edgeWindow = AssistantEdgeDialog(window.context, dim, ::removeEdge).apply {
             window!!.attributes = assistantEdgeLayoutParams(panelAttributes)
-            setContentView(edge)
+            setContentView(android.widget.FrameLayout(context).apply {
+                setViewTreeLifecycleOwner(this@HeraldAssistSession)
+                setViewTreeSavedStateRegistryOwner(this@HeraldAssistSession)
+                setViewTreeViewModelStoreOwner(this@HeraldAssistSession)
+                addView(dim, android.widget.FrameLayout.LayoutParams(-1, -1))
+                addView(edge, android.widget.FrameLayout.LayoutParams(-1, -1))
+            })
             window!!.attributes = assistantEdgeLayoutParams(window!!.attributes)
         }
-        panelWindow = object : AssistantPanelDialog(window.context) {
-            @Deprecated("The session owns assistant Back handling")
-            override fun onBackPressed() = this@HeraldAssistSession.onBackPressed()
-        }.apply {
+        panelWindow = AssistantPanelDialog(window.context) { this@HeraldAssistSession.onBackPressed() }.apply {
             window!!.attributes = panelAttributes.apply {
                 title = "Herald assistant card"
             }
             setContentView(createPanelView())
             window!!.prepareAssistantCardWindow()
+            if (Build.VERSION.SDK_INT < 30) {
+                // The public display frame is available after attachment and changes with system UI.
+                window!!.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    window!!.fitAssistantCardFrame()
+                }
+            }
         }
         return android.widget.FrameLayout(window.context)
     }
@@ -171,6 +185,8 @@ class HeraldAssistSession(context: Context) :
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        // Reopening starts a fresh entrance, never an old exit's cleanup.
+        removeEdge()
         val generation = ++showGeneration
         // Read on every show: it may have just been allowed, which is why the panel came back.
         microphone.value = microphoneAllowed()
@@ -192,6 +208,7 @@ class HeraldAssistSession(context: Context) :
             val token = window.window!!.decorView.windowToken
             edgeWindow?.window?.attributes = edgeWindow!!.window!!.attributes.apply { this.token = token }
             edgeWindow?.show()
+            backdrop?.open()
             panelWindow?.window?.prepareAssistantCardWindow()
             panelWindow?.show()
             showEdge()
@@ -208,7 +225,6 @@ class HeraldAssistSession(context: Context) :
         showGeneration++
         panelWindow?.hide()
         edgeWindow?.hide()
-        removeEdge()
         super.onHide()
         get<AppVisibility>().assistantShown(false)
         model.voice.cancelDictation()
@@ -278,10 +294,11 @@ class HeraldAssistSession(context: Context) :
     private fun removeEdge() {
         edgeView?.disposeComposition()
     }
-
     override fun onDestroy() {
         shown = false
         showGeneration++
+        backdrop?.clearAnimation()
+        backdrop = null
         removeEdge()
         panelWindow?.dismiss()
         panelWindow = null
@@ -325,12 +342,20 @@ class HeraldAssistSession(context: Context) :
     }
 }
 
-internal open class AssistantPanelDialog(context: Context) : Dialog(context, R.style.Theme_HeraldAssistant) {
+internal class AssistantPanelDialog(context: Context, onBack: () -> Unit = {}) : ComponentDialog(context, R.style.Theme_HeraldAssistant) {
     private var pending: Runnable? = null
+    private var visible = false
+
+    init {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = onBack()
+        })
+    }
 
     override fun show() {
-        val opening = !isShowing
+        val opening = !visible
         super.show()
+        visible = true
         if (!opening) return
         val decor = window!!.decorView
         // WindowManager runs the XML transition in the system process; Dialog has no public
@@ -341,7 +366,7 @@ internal open class AssistantPanelDialog(context: Context) : Dialog(context, R.s
         val duration = android.view.animation.AnimationUtils.loadAnimation(context, R.anim.assistant_enter).duration
         val feedback = Runnable {
             pending = null
-            if (isShowing && decor.isAttachedToWindow && decor.isHapticFeedbackEnabled) {
+            if (visible && decor.isAttachedToWindow && decor.isHapticFeedbackEnabled) {
                 // No IGNORE flags: Android's system touch-feedback setting remains authoritative.
                 decor.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) {
                     android.view.HapticFeedbackConstants.CONFIRM
@@ -364,11 +389,13 @@ internal open class AssistantPanelDialog(context: Context) : Dialog(context, R.s
     }
 
     override fun hide() {
+        visible = false
         cancelOpening()
         super.hide()
     }
 
     override fun dismiss() {
+        visible = false
         cancelOpening()
         super.dismiss()
     }
@@ -381,7 +408,9 @@ internal fun assistantAnchorLayoutParams(panel: WindowManager.LayoutParams) =
         gravity = android.view.Gravity.BOTTOM
         flags = (flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
-        windowAnimations = 0
+        // The framework hides this parent before onHide. Its invisible native exit keeps child
+        // surfaces eligible for their own exits, including the backdrop's settlement frame.
+        windowAnimations = R.style.Animation_HeraldAssistantAnchor
         title = "Herald assistant anchor"
     }
 
@@ -398,12 +427,14 @@ internal fun assistantEdgeLayoutParams(panel: WindowManager.LayoutParams) =
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        windowAnimations = 0
+        windowAnimations = R.style.Animation_HeraldAssistantEdge
         softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-        layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        } else {
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        if (Build.VERSION.SDK_INT >= 28) {
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
         title = "Herald assistant edge"
@@ -414,6 +445,11 @@ internal fun Window.prepareAssistantCardWindow() {
     prepareAssistantWindow()
     addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
         WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR or WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+    fitAssistantCardFrame()
+}
+
+@Suppress("DEPRECATION")
+internal fun Window.fitAssistantCardFrame() {
     // Voice windows ignore status fit-insets on edge-to-edge Android. Bound the native frame,
     // not its paint, so DisplayPolicy retains the app's status appearance and native exits still run.
     val manager = context.getSystemService(WindowManager::class.java)
@@ -427,9 +463,11 @@ internal fun Window.prepareAssistantCardWindow() {
         val metrics = android.util.DisplayMetrics()
         manager.defaultDisplay.getRealMetrics(metrics)
         height = metrics.heightPixels
-        val resource = context.resources.getIdentifier("status_bar_height", "dimen", "android")
-        status = if (resource != 0) context.resources.getDimensionPixelSize(resource) else 0
+        val frame = android.graphics.Rect()
+        decorView.getWindowVisibleDisplayFrame(frame)
+        status = frame.top.coerceIn(0, height)
     }
+    if (attributes.height == (height - status).coerceAtLeast(1) && attributes.gravity == android.view.Gravity.BOTTOM) return
     attributes = attributes.apply {
         this.height = (height - status).coerceAtLeast(1)
         gravity = android.view.Gravity.BOTTOM
@@ -440,8 +478,8 @@ internal fun Window.prepareAssistantWindow() {
     setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
     WindowCompat.setDecorFitsSystemWindows(this, false)
     if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
-    // VoiceInteractionWindow explicitly clears DIM_BEHIND, overriding the theme.
-    addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    // The stationary backdrop paints the sweep; native dim would darken the whole app at once.
+    clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     @Suppress("DEPRECATION")
     setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 }
