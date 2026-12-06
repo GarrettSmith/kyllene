@@ -205,6 +205,7 @@ fun main(args: Array<String>) {
         // The chat the last notification was about, which a click on it opens.
         var lastNotice by remember { mutableStateOf<DesktopNotice?>(null) }
         var lastLinuxOwner by remember { mutableStateOf<LinuxNoticeOwner?>(null) }
+        LaunchedEffect(Unit) { DesktopSystemAccentReader.refresh() }
 
         fun show() {
             launcherRaiseGuard = null
@@ -510,6 +511,7 @@ fun main(args: Array<String>) {
             val windowFocused = LocalWindowInfo.current.isWindowFocused
             LaunchedEffect(windowFocused, windowShown) {
                 focused.value = windowFocused && windowShown
+                if (focused.value) DesktopSystemAccentReader.refresh()
                 // Back in the window, the user has seen what's new: a later tray click shouldn't jump to an old chat.
                 if (focused.value) {
                     lastNotice = null

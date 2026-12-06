@@ -155,8 +155,8 @@ class SettingsRestoreTest {
         assertEquals("#2F6BF5", written.jsonObject["accent"].toString().trim('"'))
         assertEquals("#2F6BF5", written.jsonObject["customAccent"].toString().trim('"'))
 
-        section.restore(Json.parseToJsonElement("""{"accent":"Teal","customAccent":"#2F6BF5"}"""), headerFrom("android"))
-        assertEquals("Teal", install.current().accent)
+        section.restore(Json.parseToJsonElement("""{"accent":"System","customAccent":"#2F6BF5"}"""), headerFrom("android"))
+        assertEquals("System", install.current().accent)
         assertEquals("#2F6BF5", install.current().customAccent)
     }
 

@@ -46,6 +46,7 @@
     <string name="settings_accent">强调色</string>
     <string name="settings_accent_detail">按钮、链接和你自己发的消息。</string>
     <string name="accent_blue">蓝色</string>
+    <string name="accent_system">系统</string>
     <string name="accent_violet">紫色</string>
     <string name="accent_green">绿色</string>
     <string name="accent_orange">橙色</string>

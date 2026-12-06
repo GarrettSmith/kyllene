@@ -46,6 +46,7 @@
     <string name="settings_accent">Kiemelőszín</string>
     <string name="settings_accent_detail">Gombok, hivatkozások és a saját üzeneteid.</string>
     <string name="accent_blue">Kék</string>
+    <string name="accent_system">Rendszer</string>
     <string name="accent_violet">Lila</string>
     <string name="accent_green">Zöld</string>
     <string name="accent_orange">Narancs</string>

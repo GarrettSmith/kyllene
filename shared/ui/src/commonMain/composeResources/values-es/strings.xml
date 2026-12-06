@@ -46,6 +46,7 @@
     <string name="settings_accent">Color de acento</string>
     <string name="settings_accent_detail">Botones, enlaces y tus propios mensajes.</string>
     <string name="accent_blue">Azul</string>
+    <string name="accent_system">Sistema</string>
     <string name="accent_violet">Violeta</string>
     <string name="accent_green">Verde</string>
     <string name="accent_orange">Naranja</string>

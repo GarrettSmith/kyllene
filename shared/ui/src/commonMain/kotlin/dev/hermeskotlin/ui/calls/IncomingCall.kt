@@ -54,6 +54,7 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.LocalAccentPalette
+import dev.hermeskotlin.ui.resolveAccentPalette
 import dev.hermeskotlin.designsystem.PureBlack
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.background
@@ -80,7 +81,7 @@ import org.koin.compose.koinInject
 @Composable
 fun IncomingCallScreen(caller: String, why: String, onAnswer: () -> Unit, onDecline: () -> Unit) {
     val settings = koinInject<SettingsStore>().settings.collectAsState().value ?: return
-    val palette = AccentPalette.named(settings.accent)
+    val palette = resolveAccentPalette(settings.accent)
     hermesTheme(palette)(if (settings.pureBlack) PureBlack else ColorScheme.Dark) {
         CompositionLocalProvider(LocalAccentPalette provides palette) {
             ProvideAppWords { IncomingCallView(caller, why, onAnswer, onDecline) }
@@ -142,7 +143,7 @@ private fun CallButton(name: String, icon: ImageVector, color: Color, onClick: (
 fun InCallScreen(model: PhoneCallModel) {
     val settings = koinInject<SettingsStore>().settings.collectAsState().value ?: return
     val state = model.state.collectAsState().value ?: return
-    val palette = AccentPalette.named(settings.accent)
+    val palette = resolveAccentPalette(settings.accent)
     // The call's length, from when it was picked up.
     val since = remember { TimeSource.Monotonic.markNow() }
     val seconds by produceState(0L) {

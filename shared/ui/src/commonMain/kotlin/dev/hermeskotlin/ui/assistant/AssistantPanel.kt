@@ -77,6 +77,7 @@ import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.designsystem.AccentPalette
+import dev.hermeskotlin.ui.resolveAccentPalette
 import dev.hermeskotlin.designsystem.LocalAccentPalette
 import dev.hermeskotlin.designsystem.PureBlack
 import dev.hermeskotlin.designsystem.accent
@@ -173,7 +174,7 @@ fun AssistantPanel(
         else -> ColorScheme.Dark
     }
     val density = LocalDensity.current
-    val palette = AccentPalette.named(settings.accent)
+    val palette = resolveAccentPalette(settings.accent)
     hermesTheme(palette)(scheme) {
         CompositionLocalProvider(
             LocalAccentPalette provides palette,

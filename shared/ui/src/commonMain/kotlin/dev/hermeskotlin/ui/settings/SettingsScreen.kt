@@ -228,6 +228,9 @@ import dev.hermeskotlin.ui.keysLabel
 import dev.hermeskotlin.ui.QuickEntryHotkey
 import dev.hermeskotlin.ui.Shortcut
 import dev.hermeskotlin.ui.zoomAfter
+import dev.hermeskotlin.ui.resolveAccentPalette
+import dev.hermeskotlin.ui.systemAccentPaletteOrNull
+import dev.hermeskotlin.ui.SYSTEM_ACCENT_SETTING
 import com.composables.icons.lucide.AppWindow
 import com.composables.icons.lucide.Keyboard
 import dev.hermeskotlin.ui.chat.AppMark
@@ -598,7 +601,7 @@ internal fun SettingsView(
                             optionLabel = { themeLabels.getValue(it) },
                             optionIcon = {
                                 when (it) {
-                                    ThemeMode.System -> if (isDesktop) Lucide.Monitor else Lucide.Smartphone
+                                    ThemeMode.System -> systemAppearanceIcon
                                     ThemeMode.Light -> Lucide.Sun
                                     ThemeMode.Dark -> Lucide.Moon
                                 }
@@ -608,7 +611,7 @@ internal fun SettingsView(
                     Divider()
                     Field(stringResource(Res.string.settings_accent), detail = stringResource(Res.string.settings_accent_detail)) {
                         AccentPicker(
-                            selected = AccentPalette.named(settings.accent),
+                            selected = resolveAccentPalette(settings.accent),
                             selectedName = settings.accent,
                             onSelect = { name -> onUpdate { it.copy(accent = name) } },
                             savedCustomAccent = settings.customAccent?.let { AccentPalette.named(it) },
@@ -1617,12 +1620,15 @@ internal fun AccentPicker(
     selected: AccentPalette,
     selectedName: String,
     onSelect: (String) -> Unit,
+    systemPaletteOverride: AccentPalette? = null,
     savedCustomAccent: AccentPalette? = selected.takeIf { it.seed != null },
     onSaveCustom: (String) -> Unit = onSelect,
 ) {
     val dark = Theme[colors][background].luminance() < 0.5f
     var customizing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val system = systemPaletteOverride ?: systemAccentPaletteOrNull()
+        if (system != null) AccentSwatch(stringResource(Res.string.accent_system), if (dark) system.dark.accent else system.light.accent, selected = selectedName == SYSTEM_ACCENT_SETTING, swatchIcon = systemAppearanceIcon) { onSelect(SYSTEM_ACCENT_SETTING) }
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
             AccentPalette.all.forEach { palette ->
                 AccentSwatch(accentName(palette), if (dark) palette.dark.accent else palette.light.accent, selectedName == palette.name) { onSelect(palette.name) }
@@ -1648,6 +1654,8 @@ internal fun AccentPicker(
         },
     )
 }
+
+private val systemAppearanceIcon get() = if (isDesktop) Lucide.Monitor else Lucide.Smartphone
 
 /** An accent picker's swatch; a null [color] draws an unfilled swatch, for a custom colour not yet picked. */
 @Composable
