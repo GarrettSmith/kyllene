@@ -142,10 +142,13 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
             rotateZ(phase.floatValue * 360f)
             translate(-center.x, -center.y)
         }
-        val outline = shape.createOutline(size, layoutDirection, this)
+        val hardwareCorners = (shape as? EdgeCornerShape)?.edgeCorners(size, this)
+            ?.let { expandEdgeCorners(it, size, reveal.value) }
+        val outline = if (hardwareCorners != null) edgeCornerOutline(hardwareCorners)
+            else shape.createOutline(size, layoutDirection, this)
         val scale = reveal.value * (1f + 0.6f * voice)
         if (glowEnabled) {
-            val corners = if (shape is EdgeCornerShape) shape.edgeCorners(size, this) else {
+            val corners = hardwareCorners ?: run {
                 val r = (outline as? androidx.compose.ui.graphics.Outline.Rounded)?.roundRect
                 if (r == null) emptyList() else listOf(
                     EdgeCorner(androidx.compose.ui.geometry.Offset(r.left + r.topLeftCornerRadius.x, r.top + r.topLeftCornerRadius.y), r.topLeftCornerRadius.x),

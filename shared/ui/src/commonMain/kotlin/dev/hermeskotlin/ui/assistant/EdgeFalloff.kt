@@ -22,6 +22,49 @@ internal interface EdgeCornerShape : Shape {
     fun edgeCorners(size: Size, density: Density): List<EdgeCorner>
 }
 
+internal fun edgeExpansionBlend(reveal: Float): Float {
+    val expansion = ((reveal - 1f) / 5f).coerceIn(0f, 1f)
+    return expansion * expansion * (3f - 2f * expansion)
+}
+
+/** Grow each hardware corner inward, keeping its two outer tangent edges stationary. */
+internal fun expandEdgeCorners(corners: List<EdgeCorner>, size: Size, reveal: Float): List<EdgeCorner> {
+    val blend = edgeExpansionBlend(reveal)
+    if (blend == 0f || corners.size != 4) return corners
+    var multiplier = 1f + 3f * blend
+    // Adjacent arcs may meet, but must not cross. Preserve independent radii with one common factor.
+    for (i in corners.indices) {
+        val a = corners[i]
+        val b = corners[(i + 1) % 4]
+        val sum = a.radius + b.radius
+        if (sum <= 0f) continue
+        val gap = when (i) {
+            0 -> b.center.x - a.center.x
+            1 -> b.center.y - a.center.y
+            2 -> a.center.x - b.center.x
+            else -> a.center.y - b.center.y
+        }
+        val extent = if (i % 2 == 0) size.width else size.height
+        multiplier = minOf(multiplier, (minOf(extent, gap + sum) / sum).coerceAtLeast(1f))
+    }
+    return corners.mapIndexed { i, corner ->
+        val radius = corner.radius * multiplier
+        val delta = radius - corner.radius
+        corner.copy(center = corner.center + Offset(
+            if (i == 0 || i == 3) delta else -delta,
+            if (i < 2) delta else -delta,
+        ), radius = radius)
+    }
+}
+
+internal fun edgeCornerOutline(corners: List<EdgeCorner>): Outline = Outline.Generic(Path().apply {
+    corners.forEachIndexed { i, (center, radius) ->
+        if (radius == 0f) lineTo(center.x, center.y)
+        else arcTo(Rect(center - Offset(radius, radius), Size(radius * 2f, radius * 2f)), 180f + i * 90f, 90f, i == 0)
+    }
+    close()
+})
+
 // Each column integrates to the original core/middle/outer zone's 2/4/8 dp.
 // Interpolating their already-composited colors preserves brightness even on the translucent rim.
 private val DEPTHS = listOf(0f, 1f, 3f, 6f, 9f, 14f)
@@ -34,8 +77,7 @@ internal fun DrawScope.drawEdgeFalloff(brush: Brush, outline: Outline, corners: 
     if (scale <= 0f) return
     // Voice still changes width, not the entrance profile. Smoothstep rejoins the exact old rim
     // with zero profile velocity as the unchanged 6x -> 1x reveal finishes.
-    val expansion = ((reveal - 1f) / 5f).coerceIn(0f, 1f)
-    val blend = expansion * expansion * (3f - 2f * expansion)
+    val blend = edgeExpansionBlend(reveal)
     val profile = if (blend == 0f) WEIGHTS else WEIGHTS.zip(EXPANDED_WEIGHTS).map { (resting, expanded) ->
         resting.zip(expanded).map { (a, b) -> a + (b - a) * blend }
     }

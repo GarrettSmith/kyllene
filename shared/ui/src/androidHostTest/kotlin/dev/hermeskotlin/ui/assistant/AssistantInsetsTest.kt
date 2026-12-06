@@ -15,6 +15,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -48,7 +49,10 @@ import kotlin.test.assertTrue
 @Config(sdk = [35], qualifiers = "w360dp-h720dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantInsetsTest {
-    private val compose = createAndroidComposeRule<ComponentActivity>()
+    private var motionScale = 1f
+    private val compose = createAndroidComposeRule<ComponentActivity>(object : androidx.compose.ui.MotionDurationScale {
+        override val scaleFactor: Float get() = motionScale
+    })
     @get:Rule
     val rules: TestRule = RuleChain.outerRule(RegisterHostActivity()).around(compose)
 
@@ -139,6 +143,70 @@ class AssistantInsetsTest {
         val before = frame(32)
         val after = frame(160)
         assertTrue(profile(before) != profile(after), "Rotation continues through settling")
+    }
+
+    @Test
+    fun androidPerimeterCornersExpandWithTheOutlineAndReturnToHardwareRadius() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            HermesTheme(ColorScheme.Dark) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f),
+                    dev.hermeskotlin.designsystem.components.LocalGlow provides true,
+                ) {
+                    Box(Modifier.size(360.dp, 600.dp).background(Color.Black).testTag("hardware-rim")) {
+                        AssistantEdge(EdgeMood.Working, 0f, Modifier.fillMaxSize(), assistantEdgeShape())
+                    }
+                }
+            }
+        }
+        fun frame(name: String, after: Long): androidx.compose.ui.graphics.PixelMap {
+            compose.mainClock.advanceTimeBy(after)
+            compose.waitForIdle()
+            val image = compose.onNodeWithTag("hardware-rim").captureToImage()
+            System.getenv("ASSISTANT_RADIUS_EVIDENCE")?.let { directory ->
+                val bitmap = image.asAndroidBitmap()
+                val file = java.io.File(directory, "composed-$name.png")
+                file.parentFile?.mkdirs()
+                file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            return image.toPixelMap()
+        }
+        val peak = frame("peak-320ms", 320)
+        val returning = frame("return-640ms", 320)
+        val rest = frame("rest-960ms", 320)
+        assertEquals(Color.Black, peak[12, 588], "The expanded corner must move inward, not just widen")
+        assertTrue(peak[180, 598].luminance() > 0.01f, "The bottom edge must remain anchored")
+        assertTrue(returning[12, 588].luminance() < rest[12, 588].luminance(), "Corner radius settles with width")
+        assertTrue(rest[12, 588].luminance() > 0.01f, "Restore the exact hardware-matched resting corner")
+    }
+
+    @Test
+    fun reducedMotionKeepsTheHardwareRadiusWithoutExpansionOrRotation() {
+        motionScale = 0f
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            HermesTheme(ColorScheme.Dark) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f),
+                    dev.hermeskotlin.designsystem.components.LocalGlow provides true,
+                ) {
+                    Box(Modifier.size(360.dp, 600.dp).background(Color.Black).testTag("still-rim")) {
+                        AssistantEdge(EdgeMood.Working, 0f, Modifier.fillMaxSize(), assistantEdgeShape())
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(32)
+        compose.waitForIdle()
+        val initial = compose.onNodeWithTag("still-rim").captureToImage().toPixelMap()
+        assertTrue(initial[12, 588].luminance() > 0.01f, "Reduced motion starts at the resting hardware radius")
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        val later = compose.onNodeWithTag("still-rim").captureToImage().toPixelMap()
+        for (y in 100 until 600) for (x in 0 until 360) {
+            assertEquals(initial[x, y], later[x, y], "Reduced-motion rim stays still at $x,$y")
+        }
     }
 
     private object NoActions : AssistantActions {

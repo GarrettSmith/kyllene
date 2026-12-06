@@ -6,10 +6,8 @@ import android.view.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
@@ -41,14 +39,7 @@ internal actual fun assistantEdgeShape(): Shape {
 }
 
 internal fun assistantEdgeOutline(insets: WindowInsets?, origin: Offset, size: Size, fallback: Float): Outline {
-    val path = Path()
-    for ((i, corner) in assistantEdgeCorners(insets, origin, size, fallback).withIndex()) {
-        val (center, radius) = corner
-        if (radius == 0f) path.lineTo(center.x, center.y)
-        else path.arcTo(Rect(center - Offset(radius, radius), Size(radius * 2, radius * 2)), 180f + i * 90f, 90f, i == 0)
-    }
-    path.close()
-    return Outline.Generic(path)
+    return edgeCornerOutline(assistantEdgeCorners(insets, origin, size, fallback))
 }
 
 private fun assistantEdgeCorners(insets: WindowInsets?, origin: Offset, size: Size, fallback: Float): List<EdgeCorner> {
