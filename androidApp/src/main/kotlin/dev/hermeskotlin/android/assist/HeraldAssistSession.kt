@@ -203,6 +203,7 @@ class HeraldAssistSession(context: Context) :
             safe = openingScreenshotSafe() && !model.circling.value,
             geometry = openingScreenGeometry(),
             now = SystemClock.uptimeMillis(),
+            windowScale = assistantWindowAnimationScale(context),
         )
         backdrop?.boundOpeningScreenshot()
         // Read on every show: it may have just been allowed, which is why the panel came back.
@@ -345,10 +346,8 @@ class HeraldAssistSession(context: Context) :
     }
 
     private fun openingScreenshotSafe(): Boolean =
-        Build.VERSION.SDK_INT >= 30 && assistantWindowAnimationScale(context) == 1f &&
-            android.animation.ValueAnimator.areAnimatorsEnabled() &&
+        Build.VERSION.SDK_INT >= 30 && assistantOpeningMotionEnabled(context) &&
             (disabledShowContext or userDisabledShowContext) and SHOW_WITH_SCREENSHOT == 0 &&
-            Settings.Global.getFloat(context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) > 0f &&
             !context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked &&
             context.getSystemService(android.os.PowerManager::class.java).isInteractive &&
             (context.applicationContext as? dev.hermeskotlin.android.HermesApplication)?.appLock?.locked?.value == false

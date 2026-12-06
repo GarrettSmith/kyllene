@@ -17,11 +17,16 @@ internal class AssistantOpeningScreenshot {
     private var openedAt = 0L
     private var pending = false
     private var ambiguous = false
+    var joinWindowMillis = 100L
+        private set
+    var durationMillis = 180L
+        private set
     var accepting = false
         private set
     val hasImage: Boolean get() = image != null
 
-    fun begin(expected: Boolean, resume: Boolean, safe: Boolean, geometry: OpeningScreenGeometry?, now: Long) {
+    fun begin(expected: Boolean, resume: Boolean, safe: Boolean, geometry: OpeningScreenGeometry?, now: Long,
+        windowScale: Float = 1f) {
         cancel()
         // Screenshot callbacks have no invocation id. Never attribute an unresolved older request
         // to a new show, even after a timeout or a null callback. Ambiguity lasts for this session.
@@ -29,7 +34,12 @@ internal class AssistantOpeningScreenshot {
         pending = expected
         this.geometry = geometry
         openedAt = now
-        accepting = expected && !resume && safe && !ambiguous && geometry != null &&
+        // Follow faster native card entries, but never extend screenshot admission or retention
+        // for slow animations. At most 100 ms to join + 180 ms to paint, within the 300 ms cap.
+        joinWindowMillis = (100 * windowScale).toLong().coerceIn(1L, 100L)
+        durationMillis = (180 * windowScale).toLong().coerceIn(1L, 180L)
+        accepting = expected && !resume && safe && windowScale.isFinite() && windowScale > 0f &&
+            !ambiguous && geometry != null &&
             geometry.width > 0 && geometry.height > 0 &&
             geometry.width.toLong() * geometry.height * 4 <= MAX_BYTES
     }
@@ -37,7 +47,7 @@ internal class AssistantOpeningScreenshot {
     fun offer(bitmap: Bitmap?, now: Long) {
         val expected = pending
         pending = false
-        if (!expected || !accepting || now - openedAt !in 0..100) {
+        if (!expected || !accepting || now - openedAt !in 0..joinWindowMillis) {
             cancel()
             return
         }

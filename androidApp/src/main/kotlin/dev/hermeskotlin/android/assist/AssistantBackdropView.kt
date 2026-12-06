@@ -70,7 +70,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
         exiting = false
         reveal = 0f
         val scale = assistantWindowAnimationScale(context)
-        if (scale != 1f || !android.animation.ValueAnimator.areAnimatorsEnabled()) cancelOpeningScreenshot()
+        if (!assistantOpeningMotionEnabled(context)) cancelOpeningScreenshot()
         if (scale == 0f) {
             reveal = 1f
             return
@@ -94,7 +94,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
             val now = android.os.SystemClock.uptimeMillis()
             if (screenshotStartedAt == null) {
                 // A cold composition may miss the opening entirely; never start a late animation.
-                if (now - screenshotOpenedAt > 100L) openingScreenshot.cancel()
+                if (now - screenshotOpenedAt !in 0..openingScreenshot.joinWindowMillis) openingScreenshot.cancel()
                 screenshotStartedAt = now
             }
             getLocationOnScreen(screenLocation)
@@ -108,7 +108,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
                     screenContent.set(insets.left, insets.top, width - insets.right, height - insets.bottom)
                     openingScreenshot.draw(canvas, screenGeometry,
                         screenLocation[0], screenLocation[1], screenContent,
-                        (now - checkNotNull(screenshotStartedAt)) / 180f, now)
+                        (now - checkNotNull(screenshotStartedAt)).toFloat() / openingScreenshot.durationMillis, now)
                 }
             } else {
                 cancelOpeningScreenshot()
@@ -170,3 +170,11 @@ internal fun assistantWindowAnimationScale(context: Context): Float =
     android.provider.Settings.Global.getFloat(context.contentResolver,
         android.provider.Settings.Global.WINDOW_ANIMATION_SCALE, 1f)
         .let { if (it.isFinite()) it.coerceIn(0f, 20f) else 1f }
+
+internal fun assistantOpeningMotionEnabled(context: Context): Boolean =
+    android.animation.ValueAnimator.areAnimatorsEnabled() &&
+        listOf(android.provider.Settings.Global.WINDOW_ANIMATION_SCALE,
+            android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE).all { setting ->
+            android.provider.Settings.Global.getFloat(context.contentResolver, setting, 1f)
+                .let { it.isFinite() && it > 0f }
+        }
