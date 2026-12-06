@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -100,6 +101,7 @@ class HeraldAssistSession(context: Context) :
     private var backdrop: AssistantBackdropView? = null
     private var panelWindow: Dialog? = null
     private var showGeneration = 0
+    private var cardTop: Float? = null
 
     /** This call-up's screenshot at full size, to cut circled parts from. */
     @Volatile private var screenshot: Bitmap? = null
@@ -188,6 +190,7 @@ class HeraldAssistSession(context: Context) :
     }
 
     private fun updateCardTop(top: Float?) {
+        cardTop = top
         val dim = backdrop ?: return
         val decor = panelWindow?.window?.decorView ?: return
         val cardScreen = IntArray(2)
@@ -198,7 +201,16 @@ class HeraldAssistSession(context: Context) :
         dim.getLocationOnScreen(edgeScreen)
         // Compose measures the settled card. WM translates only its surface during entry/exit.
         // Map sibling windows explicitly: the card excludes status space, the backdrop does not.
-        dim.setPanelTop(top?.let { it + cardScreen[1] - cardWindow[1] - edgeScreen[1] })
+        val manager = context.getSystemService(WindowManager::class.java)
+        val displayHeight = if (Build.VERSION.SDK_INT >= 30) {
+            manager.maximumWindowMetrics.bounds.height().toFloat()
+        } else {
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            manager.defaultDisplay.getRealMetrics(metrics)
+            metrics.heightPixels.toFloat()
+        }
+        dim.setPanelTop(top?.let { it + cardScreen[1] - cardWindow[1] - edgeScreen[1] }, displayHeight)
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
@@ -229,6 +241,11 @@ class HeraldAssistSession(context: Context) :
             backdrop?.open()
             panelWindow?.window?.prepareAssistantCardWindow()
             panelWindow?.show()
+            // A retained composition may not remeasure on show. Sample after both sibling
+            // windows are laid out, including on reopen, rather than guessing a window top.
+            panelWindow?.window?.decorView?.doOnPreDraw {
+                if (shown && generation == showGeneration) updateCardTop(cardTop)
+            }
             showEdge()
         }
     }

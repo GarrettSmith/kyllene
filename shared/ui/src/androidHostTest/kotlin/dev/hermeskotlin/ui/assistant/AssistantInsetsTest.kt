@@ -57,6 +57,7 @@ class AssistantInsetsTest {
         lateinit var view: View
         var page = androidx.compose.ui.graphics.Color.Unspecified
         var measuredTop: Float? = null
+        val reportedTops = mutableListOf<Float?>()
         compose.setContent {
             HermesTheme(ColorScheme.Light) {
                 page = Theme[colors][background]
@@ -66,7 +67,7 @@ class AssistantInsetsTest {
                     AssistantCard(
                         AssistantCardState(AssistantPhase.SignedOut), NoActions, false,
                         {}, {}, {}, {}, {},
-                        onCardTop = { measuredTop = it },
+                        onCardTop = { measuredTop = it; reportedTops.add(it) },
                     )
                 }
             }
@@ -101,6 +102,8 @@ class AssistantInsetsTest {
             assertEquals(closed, compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot)
             assertEquals(closedTop, measuredTop, "Returning to settled layout restores exact glow anchor")
         }
+        println("Actual AssistantCard layout callbacks: $reportedTops")
+        assertTrue(reportedTops.filterNotNull().distinct().size > 1, "Real card callbacks remeasure with IME; native glow must latch separately")
     }
 
     @Test

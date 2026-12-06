@@ -21,6 +21,71 @@ import kotlin.test.assertTrue
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class AssistantBackdropTest {
     @Test
+    fun compositedFadeIsVisibleAboveTheCardNotHiddenUnderIt() {
+        val view = AssistantBackdropView(RuntimeEnvironment.getApplication())
+        view.layout(0, 0, 360, 1000)
+        view.setAccent(Color.rgb(47, 107, 245))
+        view.setPanelTop(800f)
+        view.reveal = 1f
+        view.glowReveal = 1f
+        for (background in listOf(Color.WHITE, Color.rgb(24, 24, 24))) {
+            fun draw(enabled: Boolean) = Bitmap.createBitmap(360, 1000, Bitmap.Config.ARGB_8888).also {
+                it.eraseColor(background)
+                view.setAccent(Color.rgb(47, 107, 245), enabled)
+                view.draw(Canvas(it))
+            }
+            val off = draw(false)
+            val on = draw(true)
+            val delta = Color.blue(on.getPixel(180, 675)) - Color.blue(off.getPixel(180, 675)) -
+                (Color.red(on.getPixel(180, 675)) - Color.red(off.getPixel(180, 675)))
+            println("Backdrop composited background=$background midpoint chroma delta=$delta")
+            assertTrue(delta >= 30, "Visible accent halfway up the exposed fade, not just beneath the opaque card: $delta")
+            assertEquals(off.getPixel(180, 549), on.getPixel(180, 549))
+            System.getenv("ASSISTANT_BACKDROP_EVIDENCE")?.let { path ->
+                val dir = java.io.File(path).apply { mkdirs() }
+                java.io.File(dir, "composited-$background.png").outputStream().use {
+                    on.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun firstLaidOutTopRemainsTheAnchorWhenContentOrImeChanges() {
+        val view = AssistantBackdropView(RuntimeEnvironment.getApplication())
+        view.layout(0, 0, 360, 1000)
+        view.setAccent(Color.RED)
+        view.setPanelTop(800f)
+        view.reveal = 1f
+        view.glowReveal = 1f
+        fun draw() = Bitmap.createBitmap(360, 1000, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+        val first = draw()
+        view.setPanelTop(600f)
+        assertEquals(first.getPixel(180, 500), draw().getPixel(180, 500), "Later content must not raise the original cutoff")
+        assertEquals(first.getPixel(180, 700), draw().getPixel(180, 700))
+        view.open()
+        view.setPanelTop(600f)
+        view.reveal = 1f
+        view.glowReveal = 1f
+        assertTrue(Color.red(draw().getPixel(180, 500)) > 0, "Reopening measures a fresh anchor")
+        view.clearAnimation()
+    }
+
+    @Test
+    fun fadeUsesFullDisplayHeightEvenWhenTheBackdropWindowIsShorter() {
+        val view = AssistantBackdropView(RuntimeEnvironment.getApplication())
+        view.layout(0, 0, 360, 800)
+        view.setAccent(Color.RED)
+        view.setPanelTop(600f, displayHeight = 1200f)
+        view.reveal = 1f
+        view.glowReveal = 1f
+        val image = Bitmap.createBitmap(360, 800, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(image))
+        assertEquals(0, Color.red(image.getPixel(180, 299)))
+        assertTrue(Color.red(image.getPixel(180, 350)) > 0, "Fade reaches 300px above first top, not 200px")
+    }
+
+    @Test
     @Config(sdk = [28])
     fun openingAdvancesOnFramesWithoutAParentLegacyAnimationDraw() {
         val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
@@ -113,6 +178,7 @@ class AssistantBackdropTest {
         val exit = draw()
         assertEquals(red, exit.getPixel(50, 950), "Native exit fades the retained glow without a pop")
         view.open()
+        view.setPanelTop(800f)
         view.reveal = 1f
         view.glowReveal = 1f
         val settled = draw()
@@ -130,6 +196,7 @@ class AssistantBackdropTest {
         view.layout(0, 0, 100, 1000)
         view.setPanelTop(800f)
         view.open()
+        view.setPanelTop(800f)
         val bitmap = Bitmap.createBitmap(100, 1000, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
@@ -140,7 +207,7 @@ class AssistantBackdropTest {
     }
 
     @Test
-    fun glowTracksMeasuredCardTopButNotWavePositionAndHonorsGlowSwitch() {
+    fun glowRetainsFirstCardTopNotWavePositionAndHonorsGlowSwitch() {
         val view = AssistantBackdropView(RuntimeEnvironment.getApplication())
         view.layout(0, 0, 360, 1000)
         view.setAccent(Color.RED)
@@ -157,12 +224,14 @@ class AssistantBackdropTest {
         assertTrue(kotlin.math.abs(Color.red(low.getPixel(180, 700)) - Color.red(moving.getPixel(180, 700))) <= 1,
             "Stationary glow does not ride the moving front")
         view.setPanelTop(600f)
-        assertTrue(Color.red(draw().getPixel(180, 500)) > 0, "Remeasured card updates the glow extent")
+        assertEquals(0, Color.red(draw().getPixel(180, 500)), "Remeasured card does not move the first anchor")
         view.setAccent(Color.RED, enabled = false)
         assertEquals(0, Color.red(draw().getPixel(180, 950)))
         view.setAccent(Color.RED, enabled = true)
         view.setPanelTop(null)
         assertEquals(0, Color.red(draw().getPixel(180, 950)), "Circling has no card glow")
+        view.setPanelTop(600f)
+        assertEquals(low.getPixel(180, 700), draw().getPixel(180, 700), "Returning from circling retains the original extent")
     }
 
     @Test
@@ -179,6 +248,7 @@ class AssistantBackdropTest {
         view.setAccent(Color.rgb(47, 107, 245))
         view.setPanelTop(760f)
         view.open()
+        view.setPanelTop(760f)
         fun capture(frame: Int) {
             // The host Activity's traversal otherwise restores its default 320x470 frame.
             view.layout(0, 0, 360, 1000)

@@ -21,6 +21,8 @@ internal class AssistantBackdropView(context: Context) : View(context) {
     private var accentColor: Int? = null
     private val glowMatrix = android.graphics.Matrix()
     private var panelTop: Float? = null
+    private var fadeHeight = 0f
+    private var cardPresent = false
     private var glowEnabled = true
     private val easing = AnimationUtils.loadInterpolator(context, android.R.interpolator.fast_out_slow_in)
     private var awaitingDraw = false
@@ -52,18 +54,37 @@ internal class AssistantBackdropView(context: Context) : View(context) {
             return
         }
         accentColor = color
-        val rgb = color and 0x00ffffff
-        // A broad, bottom-anchored ellipse; no highlight travels with the dim front.
-        glow = RadialGradient(0f, 0f, 1f,
-            intArrayOf((82 shl 24) or rgb, (56 shl 24) or rgb, (18 shl 24) or rgb, rgb),
-            floatArrayOf(0f, 0.4f, 0.75f, 1f), Shader.TileMode.CLAMP)
+        updateGlow()
         invalidate()
     }
 
-    /** Settled card top in this stationary window's coordinates, not its native entry translation. */
-    fun setPanelTop(top: Float?) {
-        panelTop = top?.takeIf { it.isFinite() }
+    /** Latch the first laid-out top per opening; later content and IME layouts must not move it. */
+    fun setPanelTop(top: Float?, displayHeight: Float = height.toFloat()) {
+        cardPresent = top != null && top.isFinite()
+        if (cardPresent && panelTop == null && displayHeight.isFinite() && displayHeight > 0f) {
+            panelTop = top
+            fadeHeight = displayHeight * 0.25f
+            updateGlow()
+        }
         invalidate()
+    }
+
+    private fun updateGlow() {
+        val top = panelTop ?: return
+        val rgb = (accentColor ?: return) and 0x00ffffff
+        val radius = (height - top + fadeHeight).coerceAtLeast(1f)
+        val shoulder = ((height - top) / radius).coerceIn(0.001f, 0.999f)
+        // Keep the original peak alpha, but put its shoulder at the card, not behind it.
+        // Only the exposed quarter-display band fades to zero. The ellipse stays bottom-anchored.
+        glow = RadialGradient(0f, 0f, 1f,
+            intArrayOf((82 shl 24) or rgb, (82 shl 24) or rgb, (56 shl 24) or rgb, (18 shl 24) or rgb, rgb),
+            floatArrayOf(0f, shoulder, shoulder + (1f - shoulder) * 0.4f,
+                shoulder + (1f - shoulder) * 0.75f, 1f), Shader.TileMode.CLAMP)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateGlow()
     }
 
     var glowReveal = 0f
@@ -80,6 +101,9 @@ internal class AssistantBackdropView(context: Context) : View(context) {
 
     fun open() {
         clearAnimation()
+        panelTop = null
+        cardPresent = false
+        glow = null
         exiting = false
         reveal = 0f
         glowReveal = 0f
@@ -130,11 +154,11 @@ internal class AssistantBackdropView(context: Context) : View(context) {
             paint.shader = gradient
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        if (glowEnabled && glowReveal > 0f && width > 0) {
+        if (glowEnabled && cardPresent && glowReveal > 0f && width > 0) {
             val top = panelTop
             val shader = glow
             if (top != null && shader != null) {
-                val cutoff = top - height * 0.25f
+                val cutoff = top - fadeHeight
                 glowMatrix.setScale(width * 0.85f, (height - cutoff).coerceAtLeast(1f))
                 glowMatrix.postTranslate(width / 2f, height.toFloat())
                 shader.setLocalMatrix(glowMatrix)
