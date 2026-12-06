@@ -1,13 +1,25 @@
 package dev.hermeskotlin.core.models
 
+import dev.hermeskotlin.core.chat.asObjectList
+import dev.hermeskotlin.core.rpc.RpcException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlin.time.Clock
 import kotlin.time.Instant
+
+internal fun parseSubscriptions(result: JsonObject?): List<SubscriptionUsage> {
+    val providers = result?.get("providers") as? JsonArray
+        ?: throw RpcException(0, "The gateway returned an invalid model catalog.")
+    return providers.asObjectList().groupBy { it.text("slug") }.mapNotNull { (slug, matching) ->
+        if (slug.isNullOrBlank()) return@mapNotNull null
+        val row = matching.singleOrNull() ?: return@mapNotNull null
+        val name = row.text("name")?.trim()?.takeIf { it.isNotEmpty() } ?: slug
+        SubscriptionUsage.parse(slug, row["usage"] as? JsonObject).copy(name = name).takeIf { it.hasWindows }
+    }
+}
 
 /** Cached `model.options` allowances. No snapshot timestamp is reported on this wire. */
 data class SubscriptionUsage(
@@ -19,7 +31,6 @@ data class SubscriptionUsage(
     val hasWindows: Boolean get() = windows.isNotEmpty() || accounts.orEmpty().any { it.windows.isNotEmpty() }
     companion object {
         internal fun parse(provider: String, usage: JsonObject?): SubscriptionUsage {
-            val now = Clock.System.now().toEpochMilliseconds()
             fun windows(row: JsonObject?): List<SubscriptionWindow> =
                 (row?.get("windows") as? JsonArray).orEmpty().take(16).mapNotNull { item ->
                     val window = item as? JsonObject ?: return@mapNotNull null
@@ -28,7 +39,6 @@ data class SubscriptionUsage(
                     val used = (window["used_percent"] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
                         ?.takeIf { it.isFinite() && it in 0.0..100.0 } ?: return@mapNotNull null
                     val reset = window.text("resets_at")?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() }
-                    if (reset != null && reset <= now) return@mapNotNull null
                     SubscriptionWindow(label, used, reset)
                 }
             val accounts = usage?.get("accounts")
