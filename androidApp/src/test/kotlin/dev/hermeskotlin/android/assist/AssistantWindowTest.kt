@@ -86,26 +86,64 @@ class AssistantWindowTest {
     }
 
     @Test
-    fun openingTicksOnceButRepeatedShowsAndRedrawsDoNot() {
+    fun openingConfirmsOnlyAfterSettlementAndCancelsHiddenOpenings() {
         val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
-        val dialog = android.app.Dialog(activity)
+        val dialog = AssistantPanelDialog(activity)
         dialog.setContentView(android.widget.FrameLayout(dialog.context))
         val decor = dialog.window!!.decorView
         val shadow = org.robolectric.Shadows.shadowOf(decor)
+        val clock = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        fun advance(ms: Long) = clock.idleFor(java.time.Duration.ofMillis(ms))
+        fun marker() { decor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
+        fun assertMarker() = assertEquals(android.view.HapticFeedbackConstants.LONG_PRESS, shadow.lastHapticFeedbackPerformed())
         try {
-            dialog.showAssistantPanel()
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertEquals(android.view.HapticFeedbackConstants.CLOCK_TICK, shadow.lastHapticFeedbackPerformed())
-            // A distinct receipt detects an unwanted second opening tick.
-            decor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            dialog.showAssistantPanel()
-            decor.invalidate()
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertEquals(android.view.HapticFeedbackConstants.LONG_PRESS, shadow.lastHapticFeedbackPerformed())
+            android.provider.Settings.Global.putFloat(activity.contentResolver, android.provider.Settings.Global.WINDOW_ANIMATION_SCALE, 2f)
+            marker()
+            dialog.show()
+            advance(300)
+            assertMarker()
+            dialog.show() // Must not restart or duplicate the pending receipt.
+            advance(350)
+            assertEquals(android.view.HapticFeedbackConstants.CONFIRM, shadow.lastHapticFeedbackPerformed())
+            marker()
+            dialog.show()
+            advance(1000)
+            assertMarker()
             dialog.hide()
-            dialog.showAssistantPanel()
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertEquals(android.view.HapticFeedbackConstants.CLOCK_TICK, shadow.lastHapticFeedbackPerformed())
+            dialog.show()
+            advance(100)
+            dialog.hide()
+            advance(1000)
+            assertMarker()
+            dialog.show()
+            advance(300)
+            assertMarker() // Old opening cannot complete this new opening early.
+            advance(350)
+            assertEquals(android.view.HapticFeedbackConstants.CONFIRM, shadow.lastHapticFeedbackPerformed())
+            dialog.hide()
+            android.provider.Settings.Global.putFloat(activity.contentResolver, android.provider.Settings.Global.WINDOW_ANIMATION_SCALE, 0f)
+            marker()
+            dialog.show()
+            advance(32)
+            assertEquals(android.view.HapticFeedbackConstants.CONFIRM, shadow.lastHapticFeedbackPerformed())
+            marker()
+            advance(1000)
+            assertMarker()
+            dialog.hide()
+            dialog.show()
+            dialog.hide() // Cancel before even the first frame callback runs.
+            dialog.show()
+            decor.isHapticFeedbackEnabled = false
+            marker()
+            advance(1000)
+            assertMarker()
+            dialog.hide()
+            decor.isHapticFeedbackEnabled = true
+            dialog.show()
+            dialog.dismiss()
+            marker()
+            advance(1000)
+            assertMarker()
         } finally {
             dialog.dismiss()
         }

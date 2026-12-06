@@ -53,7 +53,7 @@ class MessengerEdgeRenderingTest {
         mainClock.advanceTimeBy(100, ignoreFrameDuration = true)
         val image = capture("peak-spatial")
         val pixels = image.toPixelMap()
-        // Sample through the complete 12x peak halo, including the zero-alpha end.
+        // Sample through the complete 6x peak halo, including the zero-alpha end.
         val straight = (14..175).map { distance -> luminance(pixels[distance, 180]) }
         val corner = (14..175).map { distance ->
             val inward = distance / kotlin.math.sqrt(2f)
@@ -61,7 +61,8 @@ class MessengerEdgeRenderingTest {
         }
         val straightJump = straight.zipWithNext().maxOf { (a, b) -> kotlin.math.abs(a - b) }
         val cornerJump = corner.zipWithNext().maxOf { (a, b) -> kotlin.math.abs(a - b) }
-        assertTrue(luminance(pixels[100, 180]) > 0.08f, "The 12x peak must extend beyond the old 84px halo")
+        assertTrue(luminance(pixels[50, 180]) > 0.08f, "The 6x peak must remain visible inside its 84px halo")
+        assertTrue(kotlin.math.abs(luminance(pixels[100, 180]) - 16f / 255f) < 0.01f, "The halved peak must end before 100px")
         assertTrue(kotlin.math.abs(luminance(pixels[175, 180]) - 16f / 255f) < 0.01f, "Peak falloff must reach the backdrop")
         assertTrue(straight.max() - straight.min() > 0.08f, "Must sample a visible halo, not blank pixels: $straight")
         assertTrue(corner.max() - corner.min() > 0.025f, "Must sample a visible corner halo: $corner")
@@ -97,7 +98,7 @@ class MessengerEdgeRenderingTest {
 
     @Test
     fun reportedCornerOriginDoesNotIntroduceARadialToStraightSeam() {
-        for (scale in listOf(1f, 12f)) for (onlyFirst in listOf(false, true)) {
+        for (scale in listOf(1f, 6f)) for (onlyFirst in listOf(false, true)) {
             val pixels = raster(1f, scale, 4f, onlyFirst).toPixelMap()
             for (depth in 6..38) {
                 assertTrue(kotlin.math.abs(pixels[39, depth].alpha - pixels[41, depth].alpha) < 0.025f,
