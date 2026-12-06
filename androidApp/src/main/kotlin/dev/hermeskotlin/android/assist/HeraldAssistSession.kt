@@ -93,6 +93,7 @@ class HeraldAssistSession(context: Context) :
     private var edgeView: ComposeView? = null
     private var edgeWindow: Dialog? = null
     private var panelWindow: Dialog? = null
+    private var showGeneration = 0
 
     /** This call-up's screenshot at full size, to cut circled parts from. */
     @Volatile private var screenshot: Bitmap? = null
@@ -137,7 +138,7 @@ class HeraldAssistSession(context: Context) :
             setContentView(edge)
             window!!.attributes = assistantEdgeLayoutParams(window!!.attributes)
         }
-        panelWindow = object : Dialog(window.context, R.style.Theme_HeraldAssistant) {
+        panelWindow = object : AssistantPanelDialog(window.context) {
             @Deprecated("The session owns assistant Back handling")
             override fun onBackPressed() = this@HeraldAssistSession.onBackPressed()
         }.apply {
@@ -170,6 +171,7 @@ class HeraldAssistSession(context: Context) :
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        val generation = ++showGeneration
         // Read on every show: it may have just been allowed, which is why the panel came back.
         microphone.value = microphoneAllowed()
         if (args?.getBoolean(HeraldAssistService.EXTRA_RESUME) == true) {
@@ -186,12 +188,12 @@ class HeraldAssistSession(context: Context) :
         shown = true
         // onShow precedes the framework's first window.show(); wait for its child-window token.
         window.window!!.decorView.post {
-            if (!shown) return@post
+            if (!shown || generation != showGeneration) return@post
             val token = window.window!!.decorView.windowToken
             edgeWindow?.window?.attributes = edgeWindow!!.window!!.attributes.apply { this.token = token }
             edgeWindow?.show()
             panelWindow?.window?.prepareAssistantCardWindow()
-            panelWindow?.showAssistantPanel()
+            panelWindow?.show()
             showEdge()
         }
     }
@@ -203,6 +205,7 @@ class HeraldAssistSession(context: Context) :
 
     override fun onHide() {
         shown = false
+        showGeneration++
         panelWindow?.hide()
         edgeWindow?.hide()
         removeEdge()
@@ -278,6 +281,7 @@ class HeraldAssistSession(context: Context) :
 
     override fun onDestroy() {
         shown = false
+        showGeneration++
         removeEdge()
         panelWindow?.dismiss()
         panelWindow = null
@@ -321,11 +325,53 @@ class HeraldAssistSession(context: Context) :
     }
 }
 
-internal fun Dialog.showAssistantPanel() {
-    val opening = !isShowing
-    show()
-    // Native view feedback respects Android's touch-feedback setting; never force vibration.
-    if (opening) window?.decorView?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+internal open class AssistantPanelDialog(context: Context) : Dialog(context, R.style.Theme_HeraldAssistant) {
+    private var pending: Runnable? = null
+
+    override fun show() {
+        val opening = !isShowing
+        super.show()
+        if (!opening) return
+        val decor = window!!.decorView
+        // WindowManager runs the XML transition in the system process; Dialog has no public
+        // completion callback. Bound the fallback to its resource duration and WM's 0..20 scale,
+        // starting on the next frame rather than on the earlier session onShow callback.
+        val scale = Settings.Global.getFloat(context.contentResolver, Settings.Global.WINDOW_ANIMATION_SCALE, 1f)
+            .let { if (it.isFinite()) it.coerceIn(0f, 20f) else 1f }
+        val duration = android.view.animation.AnimationUtils.loadAnimation(context, R.anim.assistant_enter).duration
+        val feedback = Runnable {
+            pending = null
+            if (isShowing && decor.isAttachedToWindow && decor.isHapticFeedbackEnabled) {
+                // No IGNORE flags: Android's system touch-feedback setting remains authoritative.
+                decor.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) {
+                    android.view.HapticFeedbackConstants.CONFIRM
+                } else {
+                    android.view.HapticFeedbackConstants.LONG_PRESS
+                })
+            }
+        }
+        val start = Runnable {
+            pending = feedback
+            decor.postDelayed(feedback, (duration * scale).toLong())
+        }
+        pending = start
+        decor.postOnAnimation(start)
+    }
+
+    private fun cancelOpening() {
+        pending?.let { window?.decorView?.removeCallbacks(it) }
+        pending = null
+    }
+
+    override fun hide() {
+        cancelOpening()
+        super.hide()
+    }
+
+    override fun dismiss() {
+        cancelOpening()
+        super.dismiss()
+    }
 }
 
 internal fun assistantAnchorLayoutParams(panel: WindowManager.LayoutParams) =

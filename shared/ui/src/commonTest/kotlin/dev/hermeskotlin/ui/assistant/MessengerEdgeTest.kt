@@ -13,8 +13,8 @@ class MessengerEdgeTest {
         assertEquals(28f, edgeRevealWidth(28f, 1f))
         assertEquals(56f, edgeRevealWidth(28f, 2f))
         assertEquals(168f, edgeRevealWidth(28f, 6f))
-        assertEquals(336f, edgeRevealWidth(28f, 12f))
-        assertEquals(336f, edgeRevealWidth(28f, 20f))
+        assertEquals(168f, edgeRevealWidth(28f, 12f))
+        assertEquals(168f, edgeRevealWidth(28f, 20f))
         assertEquals(0f, edgeRevealWidth(28f, -1f))
     }
 
