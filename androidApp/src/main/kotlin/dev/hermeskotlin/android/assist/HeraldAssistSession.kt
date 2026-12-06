@@ -23,8 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.background
+import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.colors
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCompositionContext
@@ -268,7 +270,9 @@ class HeraldAssistSession(context: Context) :
     @Composable
     private fun EdgeWindow(content: @Composable () -> Unit) {
         val lightNavigation = Theme[colors][background].luminance() > 0.5f
+        val accent = Theme[colors][accent].toArgb()
         SideEffect {
+            backdrop?.setAccent(accent)
             val card = panelWindow?.window ?: return@SideEffect
             WindowCompat.getInsetsController(card, card.decorView).isAppearanceLightNavigationBars = lightNavigation
         }
