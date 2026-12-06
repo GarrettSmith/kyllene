@@ -138,6 +138,72 @@ class AssistantInsetsTest {
     }
 
     @Test
+    fun solidPerimeterMatchesRasterizedSweepBrightStopAcrossThemesAndAccents() {
+        val palettes = listOf(dev.hermeskotlin.designsystem.AccentPalette.Blue, dev.hermeskotlin.designsystem.AccentPalette.Violet)
+        val cases = palettes.flatMap { palette ->
+            listOf(ColorScheme.Light, ColorScheme.Dark).flatMap { scheme ->
+                listOf(false, true).flatMap { glow ->
+                    listOf(EdgeMood.Idle, EdgeMood.Working, EdgeMood.Answered).map { mood ->
+                        Triple(palette, scheme, glow to mood)
+                    }
+                }
+            }
+        }
+        val selected = androidx.compose.runtime.mutableStateOf(cases.first())
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val (palette, scheme, state) = selected.value
+            androidx.compose.runtime.key(selected.value) {
+                dev.hermeskotlin.designsystem.hermesTheme(palette)(scheme) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f),
+                        dev.hermeskotlin.designsystem.components.LocalGlow provides state.first,
+                        dev.hermeskotlin.designsystem.LocalAccentPalette provides palette,
+                    ) {
+                        Box(Modifier.size(360.dp, 600.dp).background(Color.Black).testTag("bright-rim")) {
+                            AssistantEdge(state.second, 0f, Modifier.fillMaxSize(), assistantEdgeShape())
+                        }
+                    }
+                }
+            }
+        }
+        for (case in cases) {
+            compose.runOnIdle { selected.value = case }
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(320)
+            compose.waitForIdle()
+            val (palette, scheme, state) = case
+            val lit = when (state.second) {
+                EdgeMood.Working -> 1f
+                EdgeMood.Answered -> 0.35f
+                else -> 0.7f
+            }
+            val edge = palette.edge
+            // Independent reference: rasterize the existing sweep's bright stop, opaque,
+            // through the native compositor rather than comparing float Color values.
+            val head = if (lit > 0.6f) androidx.compose.ui.graphics.lerp(edge.bright, edge.head, (lit - 0.6f) / 0.4f)
+                else androidx.compose.ui.graphics.lerp(edge.deep, edge.bright, lit / 0.6f)
+            val reference = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+            androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
+                androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr,
+                androidx.compose.ui.graphics.Canvas(android.graphics.Canvas(reference)), androidx.compose.ui.geometry.Size(1f, 1f),
+            ) {
+                drawRect(androidx.compose.ui.graphics.Brush.sweepGradient(
+                    listOf(head, edge.deep, head), center = androidx.compose.ui.geometry.Offset(-1f, 0.5f),
+                ))
+            }
+            val bitmap = compose.onNodeWithTag("bright-rim").captureToImage().asAndroidBitmap()
+            // The host window's status bar covers the top of the captured node.
+            for ((x, y) in listOf(5 to 594, 354 to 594, 180 to 599, 0 to 300, 359 to 300)) {
+                assertEquals(reference.getPixel(0, 0), bitmap.getPixel(x, y),
+                    "Opaque bright-stop equivalence ${palette.name} $scheme $state at $x,$y (${bitmap.width}x${bitmap.height})")
+            }
+            assertEquals(android.graphics.Color.BLACK, bitmap.getPixel(180, 300), "No backdrop wash")
+        }
+    }
+
+    @Test
     fun androidPerimeterCornersExpandWithTheOutlineAndReturnToHardwareRadius() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
@@ -167,8 +233,8 @@ class AssistantInsetsTest {
         val peak = frame("peak-320ms", 320)
         val returning = frame("return-640ms", 320)
         val rest = frame("rest-960ms", 320)
-        val accent = dev.hermeskotlin.designsystem.AccentPalette.Blue.dark.accent
-        assertEquals(accent, peak[12, 588], "Fill the gap outside the expanded corner with the base accent")
+        val head = dev.hermeskotlin.designsystem.AccentPalette.Blue.edge.head
+        assertEquals(head, peak[12, 588], "Fill the gap outside the expanded corner with the sweep head")
         assertTrue(peak[180, 598].luminance() > 0.01f, "The bottom edge must remain anchored")
         assertTrue(returning[12, 588].luminance() > rest[12, 588].luminance(), "The solid gap shrinks as corner radius settles")
         assertTrue(rest[12, 588].luminance() > 0.01f, "Restore the exact hardware-matched resting corner")
