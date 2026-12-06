@@ -94,6 +94,7 @@ class HeraldAssistSession(context: Context) :
     private var shown = false
     private var edgeView: ComposeView? = null
     private var edgeWindow: Dialog? = null
+    private var backdrop: AssistantBackdropView? = null
     private var panelWindow: Dialog? = null
     private var showGeneration = 0
 
@@ -135,9 +136,17 @@ class HeraldAssistSession(context: Context) :
             setViewTreeViewModelStoreOwner(this@HeraldAssistSession)
         }
         edgeView = edge
-        edgeWindow = Dialog(window.context, R.style.Theme_HeraldAssistant).apply {
+        val dim = AssistantBackdropView(window.context)
+        backdrop = dim
+        edgeWindow = AssistantEdgeDialog(window.context, dim, ::removeEdge).apply {
             window!!.attributes = assistantEdgeLayoutParams(panelAttributes)
-            setContentView(edge)
+            setContentView(android.widget.FrameLayout(context).apply {
+                setViewTreeLifecycleOwner(this@HeraldAssistSession)
+                setViewTreeSavedStateRegistryOwner(this@HeraldAssistSession)
+                setViewTreeViewModelStoreOwner(this@HeraldAssistSession)
+                addView(dim, android.widget.FrameLayout.LayoutParams(-1, -1))
+                addView(edge, android.widget.FrameLayout.LayoutParams(-1, -1))
+            })
             window!!.attributes = assistantEdgeLayoutParams(window!!.attributes)
         }
         panelWindow = AssistantPanelDialog(window.context) { this@HeraldAssistSession.onBackPressed() }.apply {
@@ -176,6 +185,8 @@ class HeraldAssistSession(context: Context) :
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        // Reopening starts a fresh entrance, never an old exit's cleanup.
+        removeEdge()
         val generation = ++showGeneration
         // Read on every show: it may have just been allowed, which is why the panel came back.
         microphone.value = microphoneAllowed()
@@ -197,6 +208,7 @@ class HeraldAssistSession(context: Context) :
             val token = window.window!!.decorView.windowToken
             edgeWindow?.window?.attributes = edgeWindow!!.window!!.attributes.apply { this.token = token }
             edgeWindow?.show()
+            backdrop?.open()
             panelWindow?.window?.prepareAssistantCardWindow()
             panelWindow?.show()
             showEdge()
@@ -213,7 +225,6 @@ class HeraldAssistSession(context: Context) :
         showGeneration++
         panelWindow?.hide()
         edgeWindow?.hide()
-        removeEdge()
         super.onHide()
         get<AppVisibility>().assistantShown(false)
         model.voice.cancelDictation()
@@ -283,10 +294,11 @@ class HeraldAssistSession(context: Context) :
     private fun removeEdge() {
         edgeView?.disposeComposition()
     }
-
     override fun onDestroy() {
         shown = false
         showGeneration++
+        backdrop?.clearAnimation()
+        backdrop = null
         removeEdge()
         panelWindow?.dismiss()
         panelWindow = null
@@ -396,7 +408,9 @@ internal fun assistantAnchorLayoutParams(panel: WindowManager.LayoutParams) =
         gravity = android.view.Gravity.BOTTOM
         flags = (flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
-        windowAnimations = 0
+        // The framework hides this parent before onHide. Its invisible native exit keeps child
+        // surfaces eligible for their own exits, including the backdrop's settlement frame.
+        windowAnimations = R.style.Animation_HeraldAssistantAnchor
         title = "Herald assistant anchor"
     }
 
@@ -413,7 +427,7 @@ internal fun assistantEdgeLayoutParams(panel: WindowManager.LayoutParams) =
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        windowAnimations = 0
+        windowAnimations = R.style.Animation_HeraldAssistantEdge
         softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         if (Build.VERSION.SDK_INT >= 28) {
             layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
@@ -464,8 +478,8 @@ internal fun Window.prepareAssistantWindow() {
     setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
     WindowCompat.setDecorFitsSystemWindows(this, false)
     if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
-    // VoiceInteractionWindow explicitly clears DIM_BEHIND, overriding the theme.
-    addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    // The stationary backdrop paints the sweep; native dim would darken the whole app at once.
+    clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     @Suppress("DEPRECATION")
     setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 }
