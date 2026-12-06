@@ -66,7 +66,7 @@ internal fun CircleOverlay(screen: ScreenCapture, onCircled: (ScreenRegion) -> U
     val edge = LocalAccentPalette.current.edge
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        shot?.let { Image(it, contentDescription = stringResource(Res.string.assistant_your_screen), contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize()) }
+        shot?.let { Image(it, contentDescription = stringResource(Res.string.assistant_your_screen), contentScale = ContentScale.Crop, alignment = Alignment.BottomCenter, modifier = Modifier.fillMaxSize()) }
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -87,16 +87,20 @@ internal fun CircleOverlay(screen: ScreenCapture, onCircled: (ScreenRegion) -> U
                             change.consume()
                         }
                         val box = ScreenRegion.around(stroke.map { it.x to it.y }) ?: return@awaitEachGesture
-                        // The frozen screen is stretched over this overlay, which needn't be the display's
-                        // size; the text's places and the crop are in the display's pixels.
-                        val toDisplayX = (capture.displayWidth.takeIf { it > 0 } ?: size.width).toFloat() / size.width
-                        val toDisplayY = (capture.displayHeight.takeIf { it > 0 } ?: size.height).toFloat() / size.height
+                        // Match the image's bottom-aligned Crop: the native card excludes the status
+                        // area, so crop that strip rather than squeezing the whole display into it.
+                        val viewport = CircleViewport(
+                            capture.displayWidth.takeIf { it > 0 } ?: size.width,
+                            capture.displayHeight.takeIf { it > 0 } ?: size.height,
+                            size.width, size.height,
+                        )
                         val slop = TAP_SLOP.toPx()
                         val region = if (box.width < slop && box.height < slop) {
                             // A tap: the text under the finger, else a square around it.
                             val at = box.centerX to box.centerY
-                            capture.items.tapped(at.first * toDisplayX to at.second * toDisplayY)?.bounds
-                                ?.scaled(1 / toDisplayX, 1 / toDisplayY)
+                            val display = viewport.toDisplay(box)
+                            capture.items.tapped(display.centerX to display.centerY)?.bounds
+                                ?.let(viewport::toOverlay)
                                 ?.padded(PAD.toPx() / 2, size.width, size.height)
                                 ?: ScreenRegion(at.first, at.second, at.first, at.second).padded(TAP_BOX.toPx() / 2, size.width, size.height)
                         } else {
@@ -105,7 +109,7 @@ internal fun CircleOverlay(screen: ScreenCapture, onCircled: (ScreenRegion) -> U
                         picked = region
                         scope.launch {
                             delay(HIGHLIGHT_MS)
-                            circled(region.scaled(toDisplayX, toDisplayY))
+                            circled(viewport.toDisplay(region))
                         }
                     }
                 },

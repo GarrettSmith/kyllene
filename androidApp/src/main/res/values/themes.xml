@@ -4,4 +4,19 @@
     <style name="Theme.HermesKotlin" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
     </style>
+    <!-- The assistant's transparent window slides; WindowManager dims the app behind it independently. -->
+    <style name="Theme.HeraldAssistant" parent="android:style/Theme.Panel">
+        <item name="android:windowAnimationStyle">@style/Animation.HeraldAssistant</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.18</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="Animation.HeraldAssistant" parent="@android:style/Animation">
+        <item name="android:windowEnterAnimation">@anim/assistant_enter</item>
+        <item name="android:windowExitAnimation">@anim/assistant_exit</item>
+        <item name="android:windowShowAnimation">@anim/assistant_enter</item>
+        <item name="android:windowHideAnimation">@anim/assistant_exit</item>
+    </style>
 </resources>

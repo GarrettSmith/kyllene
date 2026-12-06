@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.assistant
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -12,19 +13,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.LocalAccentPalette
 import dev.hermeskotlin.designsystem.components.LocalGlow
 import dev.hermeskotlin.core.chat.ChatState
 import kotlinx.coroutines.flow.emptyFlow
+
+internal fun edgeRevealWidth(width: Float, progress: Float): Float = width * progress.coerceIn(0f, 6f)
 
 /** What the edge is saying: the assistant is here, hearing you, at work, or done. */
 internal enum class EdgeMood { Idle, Listening, Working, Answered }
@@ -44,10 +50,14 @@ internal fun trailIntensity(t: Float, heads: List<Float>, tail: Float): Float {
     var lit = 0f
     for (head in heads) {
         val behind = ((head - t) % 1f + 1f) % 1f
-        if (behind < tail) {
-            val fade = 1f - behind / tail
-            lit = maxOf(lit, fade * fade)
+        val ahead = 1f - behind
+        // A short leading shoulder avoids a bright-to-dark cliff between adjacent sweep stops.
+        val fade = when {
+            behind < tail -> 1f - behind / tail
+            ahead < tail / 8f -> 1f - ahead / (tail / 8f)
+            else -> 0f
         }
+        lit = maxOf(lit, fade * fade)
     }
     return lit
 }
@@ -63,6 +73,16 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
     val session by model.session.collectAsState()
     val state by (session?.state ?: remember { emptyFlow() }).collectAsState(ChatState())
     val mood = edgeMood(dictation.recording, dictation.transcribing, state.running, state.hasConversation && !state.running)
+    AssistantEdge(mood, dictation.level, modifier, assistantEdgeShape())
+}
+
+@Composable
+internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(CORNER)) {
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        reveal.animateTo(6f, tween(140))
+        reveal.animateTo(1f, tween(320))
+    }
 
     // Laps per second; the brightness of the trail; how much of the unlit rim still shows.
     val speed by animateFloatAsState(
@@ -74,7 +94,7 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
         },
         tween(600),
     )
-    val voice by animateFloatAsState(if (mood == EdgeMood.Listening) dictation.level else 0f, tween(120))
+    val voice by animateFloatAsState(if (mood == EdgeMood.Listening) level else 0f, tween(120))
     val glow by animateFloatAsState(
         when (mood) {
             EdgeMood.Idle -> 0.7f
@@ -89,10 +109,13 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
     val phase = remember { mutableFloatStateOf(0f) }
     val currentSpeed by rememberUpdatedState(speed)
     LaunchedEffect(Unit) {
+        val motionScale = coroutineContext[MotionDurationScale]
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
-                phase.floatValue = (phase.floatValue + (now - last) / 1e9f * currentSpeed) % 1f
+                if ((motionScale?.scaleFactor ?: 1f) > 0f) {
+                    phase.floatValue = (phase.floatValue + (now - last) / 1e9f * currentSpeed) % 1f
+                }
                 last = now
             }
         }
@@ -100,24 +123,59 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
 
     val edge = LocalAccentPalette.current.edge
     // With the Glow setting off, only the crisp line: the edge still tells what Hermes is doing.
-    val layers = if (LocalGlow.current) LAYERS else LAYERS.takeLast(1)
-    Canvas(modifier) {
-        val heads = listOf(phase.floatValue, (phase.floatValue + 0.5f) % 1f)
+    val glowEnabled = LocalGlow.current
+    // Keep the profile fixed and rotate its shader, not sampled heads through a fixed angular grid.
+    // Re-sampling a sharp head at 72 stops made it jump between those stops during rotation.
+    val brush = remember(edge.deep, edge.bright, edge.head, glow, rim) {
+        val heads = listOf(0f, 0.5f)
         val stops = Array(STOPS + 1) { i ->
             val t = i / STOPS.toFloat()
             val lit = trailIntensity(t, heads, TAIL) * glow
-            val color = if (lit > 0.6f) lerp(edge.bright, edge.head, (lit - 0.6f) / 0.4f) else lerp(edge.deep, edge.bright, lit / 0.6f)
+            val color = edgeColor(edge, lit)
             t to color.copy(alpha = (rim + (1f - rim) * lit).coerceIn(0f, 1f))
         }
-        val brush = Brush.sweepGradient(*stops, center = center)
-        val corner = CornerRadius(CORNER.toPx())
-        // A soft wide halo under a crisp line, both centred on the screen's edge so only their inner half shows.
-        for ((width, alpha) in layers) {
-            val w = width.toPx() * (1f + 0.6f * voice)
-            drawRoundRect(brush, topLeft = Offset.Zero, size = Size(size.width, size.height), cornerRadius = corner, style = Stroke(w), alpha = alpha)
+        Brush.sweepGradient(*stops) as ShaderBrush
+    }
+    Canvas(modifier) {
+        brush.transform = Matrix().apply {
+            translate(center.x, center.y)
+            rotateZ(phase.floatValue * 360f)
+            translate(-center.x, -center.y)
+        }
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val scale = reveal.value * (1f + 0.6f * voice)
+        if (glowEnabled) {
+            val corners = if (shape is EdgeCornerShape) shape.edgeCorners(size, this) else {
+                val r = (outline as? androidx.compose.ui.graphics.Outline.Rounded)?.roundRect
+                if (r == null) emptyList() else listOf(
+                    EdgeCorner(androidx.compose.ui.geometry.Offset(r.left + r.topLeftCornerRadius.x, r.top + r.topLeftCornerRadius.y), r.topLeftCornerRadius.x),
+                    EdgeCorner(androidx.compose.ui.geometry.Offset(r.right - r.topRightCornerRadius.x, r.top + r.topRightCornerRadius.y), r.topRightCornerRadius.x),
+                    EdgeCorner(androidx.compose.ui.geometry.Offset(r.right - r.bottomRightCornerRadius.x, r.bottom - r.bottomRightCornerRadius.y), r.bottomRightCornerRadius.x),
+                    EdgeCorner(androidx.compose.ui.geometry.Offset(r.left + r.bottomLeftCornerRadius.x, r.bottom - r.bottomLeftCornerRadius.y), r.bottomLeftCornerRadius.x),
+                )
+            }
+            if (supportsSmoothEdgeFalloff()) drawEdgeFalloff(brush, outline, corners, scale)
+            else {
+                // Android 8's hardware renderer cannot nest ComposeShaders.
+                for ((width, alpha) in listOf(28.dp to 0.18f, 12.dp to 0.4f, 4.dp to 1f)) {
+                    val w = width.toPx() * scale
+                    if (w > 0f) drawOutline(outline, brush, alpha = alpha, style = Stroke(w))
+                }
+            }
+        } else {
+            val w = edgeRevealWidth(4.dp.toPx() * (1f + 0.6f * voice), reveal.value)
+            if (w > 0f) drawOutline(outline, brush, style = Stroke(w))
         }
     }
 }
+
+@Composable
+internal expect fun assistantEdgeShape(): Shape
+
+internal expect fun supportsSmoothEdgeFalloff(): Boolean
+
+private fun edgeColor(edge: EdgeColors, lit: Float): Color =
+    if (lit > 0.6f) lerp(edge.bright, edge.head, (lit - 0.6f) / 0.4f) else lerp(edge.deep, edge.bright, lit / 0.6f)
 
 /**
  * The edge in the chosen accent: [deep] on the unlit rim, the trail in [bright] and its near-white [head].
@@ -131,4 +189,3 @@ internal val AccentPalette.edge: EdgeColors
 private const val STOPS = 72
 private const val TAIL = 0.32f
 private val CORNER = 36.dp
-private val LAYERS = listOf(28.dp to 0.18f, 12.dp to 0.4f, 4.dp to 1f)

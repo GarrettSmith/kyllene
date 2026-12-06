@@ -1,0 +1,155 @@
+package dev.hermeskotlin.ui.assistant
+
+import android.content.ComponentName
+import android.view.View
+import android.view.WindowInsets
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import com.composeunstyled.theme.ColorScheme
+import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.designsystem.HermesTheme
+import dev.hermeskotlin.designsystem.background
+import dev.hermeskotlin.designsystem.colors
+import kotlinx.serialization.json.JsonObject
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h720dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AssistantInsetsTest {
+    private val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule
+    val rules: TestRule = RuleChain.outerRule(RegisterHostActivity()).around(compose)
+
+    @Test
+    fun pageReachesBottomWhileControlsClearNavigationAndIme() {
+        lateinit var view: View
+        var page = androidx.compose.ui.graphics.Color.Unspecified
+        compose.setContent {
+            HermesTheme(ColorScheme.Light) {
+                page = Theme[colors][background]
+                val currentView = LocalView.current
+                SideEffect { view = currentView }
+                Box(Modifier.fillMaxSize().testTag("screen"), contentAlignment = Alignment.BottomCenter) {
+                    AssistantCard(
+                        AssistantCardState(AssistantPhase.SignedOut), NoActions, false,
+                        {}, {}, {}, {}, {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        fun inset(nav: Int, ime: Int = 0) {
+            compose.runOnIdle {
+                view.dispatchApplyWindowInsets(WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0, 0, 0, nav))
+                    .setVisible(WindowInsets.Type.navigationBars(), true)
+                    .setInsets(WindowInsets.Type.ime(), android.graphics.Insets.of(0, 0, 0, ime))
+                    .setVisible(WindowInsets.Type.ime(), ime > 0)
+                    .build())
+            }
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.waitForIdle()
+        }
+        for (nav in listOf(72, 144)) {
+            inset(nav)
+            val image = compose.onNodeWithTag("screen").captureToImage().toPixelMap()
+            assertEquals(page, image[image.width / 2, image.height - 5], "Card paint must extend behind navigation ($nav)")
+            val closed = compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot
+            assertTrue(closed.bottom <= image.height - nav, "Controls must clear navigation: $closed")
+            inset(nav, 600)
+            val open = compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot
+            assertTrue(open.bottom <= image.height - 600, "Controls must clear IME: $open")
+            assertEquals((600 - nav).toFloat(), closed.bottom - open.bottom, "IME consumes navigation overlap exactly once")
+            inset(nav)
+            assertEquals(closed, compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot)
+        }
+    }
+
+    @Test
+    fun spinningProfileGrowsQuicklyThenSettlesWithoutAStaticPulse() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            HermesTheme(ColorScheme.Light) {
+                Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("rim")) {
+                    AssistantEdge(EdgeMood.Idle, 0f, Modifier.fillMaxSize())
+                }
+            }
+        }
+        fun frame(after: Long): androidx.compose.ui.graphics.PixelMap {
+            compose.mainClock.advanceTimeBy(after)
+            compose.waitForIdle()
+            return compose.onNodeWithTag("rim").captureToImage().toPixelMap()
+        }
+        fun width(image: androidx.compose.ui.graphics.PixelMap): Int =
+            (0 until 180).count { x -> (image.height / 4 until image.height * 3 / 4).any { y -> image[x, y].blue > 0.01f } }
+        fun profile(image: androidx.compose.ui.graphics.PixelMap): List<Float> =
+            (image.height / 4 until image.height * 3 / 4).map { y -> image[1, y].luminance() }
+        val initial = frame(0)
+        val growing = frame(48)
+        val peak = frame(112)
+        val returning = frame(160)
+        val settled = frame(160)
+        assertEquals(0, width(initial), "No zero-width hairline")
+        assertTrue(width(growing) > 0, "Visible growth from the edge")
+        assertTrue(profile(growing).let { it.max() - it.min() } > 0.04f, "First visible entry uses the spinning highlight, not a uniform pulse")
+        assertTrue(profile(peak).let { it.max() - it.min() } > 0.04f, "Peak retains the spinning profile")
+        assertTrue(width(peak) > width(settled) * 2.8f, "Prior triple-width peak reached within 160ms: ${width(growing)}, ${width(peak)}, ${width(returning)}, ${width(settled)}")
+        assertTrue(width(returning) in (width(settled) + 1) until width(peak), "Smooth return through intermediate widths")
+        val before = frame(32)
+        val after = frame(160)
+        assertTrue(profile(before) != profile(after), "Rotation continues through settling")
+    }
+
+    private object NoActions : AssistantActions {
+        override val composer = TextFieldState()
+        override fun send() {}
+        override fun stop() {}
+        override fun answer(request: InputRequest, result: JsonObject) {}
+        override fun toggleDictation() {}
+        override fun setIncludeScreen(include: Boolean) {}
+        override fun startCircling() {}
+        override fun dropCircled() {}
+    }
+
+    private class RegisterHostActivity : TestRule {
+        override fun apply(base: Statement, description: Description) = object : Statement() {
+            override fun evaluate() {
+                val app = RuntimeEnvironment.getApplication()
+                Shadows.shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app.packageName, ComponentActivity::class.java.name))
+                base.evaluate()
+            }
+        }
+    }
+}
