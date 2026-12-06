@@ -68,7 +68,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
             reveal = 1f
             return
         }
-        entryDuration = (AnimationUtils.loadAnimation(context, R.anim.assistant_enter).duration * scale).toLong().coerceAtLeast(1L)
+        entryDuration = (AnimationUtils.loadAnimation(context, R.anim.assistant_enter).duration * 2 * scale).toLong().coerceAtLeast(1L)
         // onShow precedes attachment and cold Compose can delay the first painted frame.
         // A legacy Animation can finish before that frame; don't spend the sweep invisibly.
         awaitingDraw = true

@@ -47,6 +47,14 @@ class AssistantBackdropTest {
         repeat(8) { clock.idleFor(Duration.ofMillis(16)) }
 
         assertTrue(view.reveal > 0f && view.reveal < 1f, "A real frame must advance the painted sweep: ${view.reveal}")
+        repeat(12) { clock.idleFor(Duration.ofMillis(16)) }
+        assertTrue(view.reveal < 1f, "The backdrop must still be moving after the panel's 300 ms entry")
+        repeat(20) { clock.idleFor(Duration.ofMillis(16)) }
+        assertEquals(1f, view.reveal, "The backdrop settles after its doubled 600 ms entry")
+
+        view.open()
+        view.draw(Canvas(Bitmap.createBitmap(100, 1000, Bitmap.Config.ARGB_8888)))
+        repeat(8) { clock.idleFor(Duration.ofMillis(16)) }
         val beforeExit = view.reveal
         view.settleForExit()
         clock.idleFor(Duration.ofMillis(500))
