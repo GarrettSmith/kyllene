@@ -120,7 +120,7 @@ class AssistantInsetsTest {
         fun width(image: androidx.compose.ui.graphics.PixelMap): Int =
             (0 until 180).count { x -> (image.height / 4 until image.height * 3 / 4).any { y -> image[x, y].blue > 0.01f } }
         fun profile(image: androidx.compose.ui.graphics.PixelMap): List<Float> =
-            (image.height / 4 until image.height * 3 / 4).map { y -> image[1, y].luminance() }
+            (image.height / 4 until image.height * 3 / 4).map { y -> image[36, y].luminance() }
         val initial = frame(0)
         val growing = frame(96)
         val peak = frame(224)
@@ -167,9 +167,10 @@ class AssistantInsetsTest {
         val peak = frame("peak-320ms", 320)
         val returning = frame("return-640ms", 320)
         val rest = frame("rest-960ms", 320)
-        assertEquals(Color.Black, peak[12, 588], "The expanded corner must move inward, not just widen")
+        val accent = dev.hermeskotlin.designsystem.AccentPalette.Blue.dark.accent
+        assertEquals(accent, peak[12, 588], "Fill the gap outside the expanded corner with the base accent")
         assertTrue(peak[180, 598].luminance() > 0.01f, "The bottom edge must remain anchored")
-        assertTrue(returning[12, 588].luminance() < rest[12, 588].luminance(), "Corner radius settles with width")
+        assertTrue(returning[12, 588].luminance() > rest[12, 588].luminance(), "The solid gap shrinks as corner radius settles")
         assertTrue(rest[12, 588].luminance() > 0.01f, "Restore the exact hardware-matched resting corner")
     }
 

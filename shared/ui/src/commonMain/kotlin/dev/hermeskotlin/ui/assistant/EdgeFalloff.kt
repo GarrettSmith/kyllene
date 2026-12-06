@@ -12,7 +12,10 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 
@@ -73,8 +76,27 @@ private val WEIGHTS = listOf(listOf(1f, 1f, 0f, 0f, 0f, 0f), listOf(0f, 0f, 1f, 
 // Both profiles use the same continuous gradients and the same 14dp extent.
 private val EXPANDED_WEIGHTS = listOf(listOf(1f, 1f, 1f, 0.65f, 0f, 0f), listOf(0f, 0f, 0f, 0.35f, 0f, 0f), listOf(0f, 0f, 0f, 0f, 0.3f, 0f))
 
-internal fun DrawScope.drawEdgeFalloff(brush: Brush, outline: Outline, corners: List<EdgeCorner>, scale: Float, reveal: Float = 1f) {
+/** Paint up to the display bounds, not just the increasingly rounded entrance outline. */
+internal fun DrawScope.drawEdgePerimeter(color: Color, outline: Outline, shoulderWidth: Float = 0f) {
+    val opaque = color.copy(alpha = 1f)
+    // Legacy/crisp paths use a stepped shoulder without requiring a nested shader.
+    if (shoulderWidth > 0f) drawOutline(outline, opaque, style = Stroke(shoulderWidth))
+    val canvas = drawContext.canvas
+    canvas.save()
+    canvas.clipPath(outline.edgePath(), ClipOp.Difference)
+    drawRect(opaque)
+    canvas.restore()
+}
+
+private fun Outline.edgePath(): Path = when (this) {
+    is Outline.Rounded -> Path().apply { addRoundRect(roundRect) }
+    is Outline.Rectangle -> Path().apply { addRect(rect) }
+    is Outline.Generic -> path
+}
+
+internal fun DrawScope.drawEdgeFalloff(brush: Brush, outline: Outline, corners: List<EdgeCorner>, scale: Float, reveal: Float = 1f, perimeterColor: Color? = null) {
     if (scale <= 0f) return
+    perimeterColor?.let { drawEdgePerimeter(it, outline) }
     // Voice still changes width, not the entrance profile. Smoothstep rejoins the exact old rim
     // with zero profile velocity as the unchanged 6x -> 1x reveal finishes.
     val blend = edgeExpansionBlend(reveal)
@@ -92,8 +114,15 @@ internal fun DrawScope.drawEdgeFalloff(brush: Brush, outline: Outline, corners: 
     val outer = scaled(0.18f)
     val middle = Brush.composite(outer, scaled(0.4f), BlendMode.SrcOver)
     val core = Brush.composite(middle, sweep, BlendMode.SrcOver)
-    val zones = listOf(core, middle, outer)
-    fun gradient(shader: (List<Float>) -> Brush): Brush = zones.zip(profile).map { (zone, weights) ->
+    // Start at the same opaque base as the exterior, then rejoin the existing messenger
+    // colors by 3dp. At rest only the first 1dp changes; the rotating core and tail remain.
+    val baseWeights = listOf(1f, blend, 0f, 0f, 0f, 0f)
+    val zones = if (perimeterColor == null) listOf(core, middle, outer) else
+        listOf(SolidColor(perimeterColor.copy(alpha = 1f)), core, middle, outer)
+    val joinedProfile = if (perimeterColor == null) profile else listOf(baseWeights) + profile.map { weights ->
+        weights.zip(baseWeights).map { (weight, base) -> weight * (1f - base) }
+    }
+    fun gradient(shader: (List<Float>) -> Brush): Brush = zones.zip(joinedProfile).map { (zone, weights) ->
         Brush.composite(zone, shader(weights), BlendMode.DstIn)
     }.reduce { a, b -> Brush.composite(a, b, BlendMode.Plus) }
     val bounds = when (outline) {
@@ -101,11 +130,7 @@ internal fun DrawScope.drawEdgeFalloff(brush: Brush, outline: Outline, corners: 
         is Outline.Rectangle -> outline.rect
         is Outline.Generic -> outline.path.getBounds()
     }
-    val path = when (outline) {
-        is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
-        is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
-        is Outline.Generic -> outline.path
-    }
+    val path = outline.edgePath()
     val w = bounds.width
     val h = bounds.height
     val o = bounds.topLeft
@@ -147,7 +172,9 @@ internal fun DrawScope.drawEdgeFalloff(brush: Brush, outline: Outline, corners: 
         canvas.drawPath(p, paint)
     }
     canvas.save()
-    canvas.clipPath(path)
+    // The filled radial shader clamps to the opaque base outside its arc. Let it paint that
+    // gap too: complementary antialiased SrcOver clips alone leave a translucent crescent.
+    if (perimeterColor == null) canvas.clipPath(path)
     canvas.save()
     cornerRects.forEachIndexed { i, rect -> if (corners[i].radius > 0f) canvas.clipRect(rect, ClipOp.Difference) }
     patch(listOf(bounds.topLeft, bounds.topRight, tr, tl), o, o + Offset(0f, 14f * unit), 0)

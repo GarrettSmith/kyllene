@@ -27,6 +27,9 @@ import androidx.compose.ui.unit.dp
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.LocalAccentPalette
 import dev.hermeskotlin.designsystem.components.LocalGlow
+import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.designsystem.accent
+import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.core.chat.ChatState
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -122,8 +125,10 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
     }
 
     val edge = LocalAccentPalette.current.edge
+    val perimeterColor = Theme[colors][accent]
     // With the Glow setting off, only the crisp line: the edge still tells what Hermes is doing.
     val glowEnabled = LocalGlow.current
+    val smoothFalloff = supportsSmoothEdgeFalloff()
     // Keep the profile fixed and rotate its shader, not sampled heads through a fixed angular grid.
     // Re-sampling a sharp head at 72 stops made it jump between those stops during rotation.
     val brush = remember(edge.deep, edge.bright, edge.head, glow, rim) {
@@ -157,7 +162,7 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
                     EdgeCorner(androidx.compose.ui.geometry.Offset(r.left + r.bottomLeftCornerRadius.x, r.bottom - r.bottomLeftCornerRadius.y), r.bottomLeftCornerRadius.x),
                 )
             }
-            if (supportsSmoothEdgeFalloff()) drawEdgeFalloff(brush, outline, corners, scale, reveal.value)
+            if (smoothFalloff) drawEdgeFalloff(brush, outline, corners, scale, reveal.value, perimeterColor)
             else {
                 // Android 8's hardware renderer cannot nest ComposeShaders.
                 for ((width, alpha) in listOf(28.dp to 0.18f, 12.dp to 0.4f, 4.dp to 1f)) {
@@ -168,6 +173,10 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
         } else {
             val w = edgeRevealWidth(4.dp.toPx() * (1f + 0.6f * voice), reveal.value)
             if (w > 0f) drawOutline(outline, brush, style = Stroke(w))
+        }
+        // Fill last so the legacy/crisp centered strokes cannot tint the solid exterior.
+        if (scale > 0f && !(glowEnabled && smoothFalloff)) {
+            drawEdgePerimeter(perimeterColor, outline, shoulderWidth = 2.dp.toPx() * scale)
         }
     }
 }
