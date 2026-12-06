@@ -27,9 +27,6 @@ import androidx.compose.ui.unit.dp
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.LocalAccentPalette
 import dev.hermeskotlin.designsystem.components.LocalGlow
-import com.composeunstyled.theme.Theme
-import dev.hermeskotlin.designsystem.accent
-import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.core.chat.ChatState
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -125,7 +122,8 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
     }
 
     val edge = LocalAccentPalette.current.edge
-    val perimeterColor = Theme[colors][accent]
+    // The sweep's brightest stop, with opacity supplied by the solid perimeter itself.
+    val perimeterColor = edgeColor(edge, glow)
     // With the Glow setting off, only the crisp line: the edge still tells what Hermes is doing.
     val glowEnabled = LocalGlow.current
     val smoothFalloff = supportsSmoothEdgeFalloff()
