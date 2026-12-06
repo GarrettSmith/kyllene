@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import android.view.Window
@@ -119,6 +120,9 @@ class HeraldAssistSession(context: Context) :
         ) { region ->
             screenshot?.let { shot -> withContext(Dispatchers.Default) { runCatching { ScreenReader.crop(shot, region) }.getOrNull() } }
         }
+        work.launch(Dispatchers.Main.immediate) {
+            model.circling.collect { circling -> if (circling) backdrop?.cancelOpeningScreenshot() }
+        }
         // Compose owns the navigation/IME safe area; the native window owns the transparent bars.
         window.window?.prepareAssistantWindow()
     }
@@ -192,9 +196,18 @@ class HeraldAssistSession(context: Context) :
         // Reopening starts a fresh entrance, never an old exit's cleanup.
         removeEdge()
         val generation = ++showGeneration
+        val resume = args?.getBoolean(HeraldAssistService.EXTRA_RESUME) == true
+        backdrop?.openingScreenshot?.begin(
+            expected = showFlags and SHOW_WITH_SCREENSHOT != 0,
+            resume = resume,
+            safe = openingScreenshotSafe() && !model.circling.value,
+            geometry = openingScreenGeometry(),
+            now = SystemClock.uptimeMillis(),
+        )
+        backdrop?.boundOpeningScreenshot()
         // Read on every show: it may have just been allowed, which is why the panel came back.
         microphone.value = microphoneAllowed()
-        if (args?.getBoolean(HeraldAssistService.EXTRA_RESUME) == true) {
+        if (resume) {
             model.resume()
         } else {
             screenshot = null
@@ -220,11 +233,13 @@ class HeraldAssistSession(context: Context) :
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
+        backdrop?.cancelOpeningScreenshot()
         super.onConfigurationChanged(newConfig)
         panelWindow?.window?.prepareAssistantCardWindow()
     }
 
     override fun onHide() {
+        backdrop?.cancelOpeningScreenshot()
         shown = false
         showGeneration++
         panelWindow?.hide()
@@ -252,6 +267,9 @@ class HeraldAssistSession(context: Context) :
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
+        // Visual admission is separate from the unchanged attachment/cropping path below.
+        if (!shown || model.circling.value || !openingScreenshotSafe()) backdrop?.cancelOpeningScreenshot()
+        backdrop?.openingScreenshot?.offer(screenshot, SystemClock.uptimeMillis())
         this.screenshot = screenshot
         val callUp = model.callUp
         if (screenshot == null) {
@@ -301,6 +319,7 @@ class HeraldAssistSession(context: Context) :
     override fun onDestroy() {
         shown = false
         showGeneration++
+        backdrop?.cancelOpeningScreenshot()
         backdrop?.clearAnimation()
         backdrop = null
         removeEdge()
@@ -319,6 +338,32 @@ class HeraldAssistSession(context: Context) :
 
     private fun microphoneAllowed() =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    override fun onLockscreenShown() {
+        backdrop?.cancelOpeningScreenshot()
+        super.onLockscreenShown()
+    }
+
+    private fun openingScreenshotSafe(): Boolean =
+        Build.VERSION.SDK_INT >= 30 && assistantWindowAnimationScale(context) == 1f &&
+            android.animation.ValueAnimator.areAnimatorsEnabled() &&
+            (disabledShowContext or userDisabledShowContext) and SHOW_WITH_SCREENSHOT == 0 &&
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) > 0f &&
+            !context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked &&
+            context.getSystemService(android.os.PowerManager::class.java).isInteractive &&
+            (context.applicationContext as? dev.hermeskotlin.android.HermesApplication)?.appLock?.locked?.value == false
+
+    @Suppress("DEPRECATION")
+    private fun openingScreenGeometry(): OpeningScreenGeometry? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val manager = window.context.getSystemService(WindowManager::class.java)
+        // onShow precedes the anchor's first attachment, so decorView.display can still be null.
+        val display = manager.defaultDisplay
+        if (display.displayId != android.view.Display.DEFAULT_DISPLAY) return null
+        val bounds = manager.maximumWindowMetrics.bounds
+        if (bounds.left != 0 || bounds.top != 0) return null
+        return OpeningScreenGeometry(bounds.width(), bounds.height(), display.rotation)
+    }
 
     /** Android's prompt opens below the assistant's window, so the panel steps aside; it comes back once allowed. */
     private fun askForMicrophone() {

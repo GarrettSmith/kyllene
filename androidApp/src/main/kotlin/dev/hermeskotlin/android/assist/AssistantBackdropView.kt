@@ -12,6 +12,28 @@ import dev.hermeskotlin.android.R
 
 /** Paint only: the edge window owns input policy and the native dismissal transition. */
 internal class AssistantBackdropView(context: Context) : View(context) {
+    val openingScreenshot = AssistantOpeningScreenshot()
+    private val screenLocation = IntArray(2)
+    private val screenContent = android.graphics.Rect()
+    private var screenGeometry: OpeningScreenGeometry? = null
+    private var screenshotOpenedAt = 0L
+    private var screenshotStartedAt: Long? = null
+    private val screenshotHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val expireScreenshot = Runnable { openingScreenshot.expire(); invalidate() }
+
+    fun boundOpeningScreenshot() {
+        screenshotHandler.removeCallbacks(expireScreenshot)
+        screenshotOpenedAt = android.os.SystemClock.uptimeMillis()
+        screenshotStartedAt = null
+        // Also release the borrowed reference when no frames are delivered.
+        screenshotHandler.postDelayed(expireScreenshot, 300L)
+    }
+
+    fun cancelOpeningScreenshot() {
+        screenshotHandler.removeCallbacks(expireScreenshot)
+        openingScreenshot.cancel()
+        invalidate()
+    }
     private val paint = Paint()
     private val gradient = LinearGradient(0f, 0f, 0f, 1f,
         Color.TRANSPARENT, Color.argb(61, 0, 0, 0), Shader.TileMode.CLAMP)
@@ -48,6 +70,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
         exiting = false
         reveal = 0f
         val scale = assistantWindowAnimationScale(context)
+        if (scale != 1f || !android.animation.ValueAnimator.areAnimatorsEnabled()) cancelOpeningScreenshot()
         if (scale == 0f) {
             reveal = 1f
             return
@@ -59,6 +82,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
     }
 
     fun settleForExit() {
+        cancelOpeningScreenshot()
         clearAnimation()
         exiting = true
         invalidate()
@@ -66,6 +90,30 @@ internal class AssistantBackdropView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (openingScreenshot.hasImage || openingScreenshot.accepting) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (screenshotStartedAt == null) {
+                // A cold composition may miss the opening entirely; never start a late animation.
+                if (now - screenshotOpenedAt > 100L) openingScreenshot.cancel()
+                screenshotStartedAt = now
+            }
+            getLocationOnScreen(screenLocation)
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val insets = rootWindowInsets?.getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                if (insets == null || display?.displayId != android.view.Display.DEFAULT_DISPLAY ||
+                    display?.rotation != screenGeometry?.rotation) {
+                    cancelOpeningScreenshot()
+                } else {
+                    screenContent.set(insets.left, insets.top, width - insets.right, height - insets.bottom)
+                    openingScreenshot.draw(canvas, screenGeometry,
+                        screenLocation[0], screenLocation[1], screenContent,
+                        (now - checkNotNull(screenshotStartedAt)) / 180f, now)
+                }
+            } else {
+                cancelOpeningScreenshot()
+            }
+        }
         if (awaitingDraw) {
             awaitingDraw = false
             awaitingCommit = true
@@ -95,6 +143,11 @@ internal class AssistantBackdropView(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        screenGeometry = OpeningScreenGeometry(w, h, display?.rotation ?: -1)
+    }
+
     override fun clearAnimation() {
         awaitingDraw = false
         awaitingCommit = false
@@ -107,6 +160,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        cancelOpeningScreenshot()
         clearAnimation()
         super.onDetachedFromWindow()
     }
