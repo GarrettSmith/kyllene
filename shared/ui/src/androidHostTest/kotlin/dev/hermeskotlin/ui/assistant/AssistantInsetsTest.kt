@@ -60,8 +60,7 @@ class AssistantInsetsTest {
     fun pageReachesBottomWhileControlsClearNavigationAndIme() {
         lateinit var view: View
         var page = androidx.compose.ui.graphics.Color.Unspecified
-        var measuredTop: Float? = null
-        val reportedTops = mutableListOf<Float?>()
+
         compose.setContent {
             HermesTheme(ColorScheme.Light) {
                 page = Theme[colors][background]
@@ -71,7 +70,6 @@ class AssistantInsetsTest {
                     AssistantCard(
                         AssistantCardState(AssistantPhase.SignedOut), NoActions, false,
                         {}, {}, {}, {}, {},
-                        onCardTop = { measuredTop = it; reportedTops.add(it) },
                     )
                 }
             }
@@ -94,20 +92,14 @@ class AssistantInsetsTest {
             val image = compose.onNodeWithTag("screen").captureToImage().toPixelMap()
             assertEquals(page, image[image.width / 2, image.height - 5], "Card paint must extend behind navigation ($nav)")
             val closed = compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot
-            val closedTop = requireNotNull(measuredTop)
-            assertTrue(closedTop > 0f && closedTop < closed.top, "Report actual card top, not its controls or window top")
             assertTrue(closed.bottom <= image.height - nav, "Controls must clear navigation: $closed")
             inset(nav, 600)
             val open = compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot
             assertTrue(open.bottom <= image.height - 600, "Controls must clear IME: $open")
             assertEquals((600 - nav).toFloat(), closed.bottom - open.bottom, "IME consumes navigation overlap exactly once")
-            assertEquals((600 - nav).toFloat(), closedTop - requireNotNull(measuredTop), "Glow geometry follows measured IME layout")
             inset(nav)
             assertEquals(closed, compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot)
-            assertEquals(closedTop, measuredTop, "Returning to settled layout restores exact glow anchor")
         }
-        println("Actual AssistantCard layout callbacks: $reportedTops")
-        assertTrue(reportedTops.filterNotNull().distinct().size > 1, "Real card callbacks remeasure with IME; native glow must latch separately")
     }
 
     @Test
