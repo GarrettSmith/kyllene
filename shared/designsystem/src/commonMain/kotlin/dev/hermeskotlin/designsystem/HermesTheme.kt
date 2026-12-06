@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.composeunstyled.theme.ColorScheme
+import com.composeunstyled.theme.ThemeComposableV2
 import com.composeunstyled.theme.buildThemeV2
 
 // Body text sits a hair tighter than the default, as the design's -0.005em does.
@@ -28,8 +29,14 @@ val HermesTheme = buildHermesTheme(AccentPalette.Blue)
 
 private val accentThemes = AccentPalette.all.associateWith { if (it == AccentPalette.Blue) HermesTheme else buildHermesTheme(it) }
 
-/** The app theme with the [accent] picked in Settings. */
-fun hermesTheme(accent: AccentPalette) = accentThemes.getValue(accent)
+// Only the custom accent in use keeps a theme: one more at most, not one for every colour ever saved.
+private var customTheme: Pair<AccentPalette, ThemeComposableV2>? = null
+
+/** The app theme with the [accent] picked in Settings, a preset's or a custom colour's. */
+fun hermesTheme(accent: AccentPalette): ThemeComposableV2 =
+    accentThemes[accent]
+        ?: customTheme?.takeIf { it.first == accent }?.second
+        ?: buildHermesTheme(accent).also { customTheme = accent to it }
 
 private fun buildHermesTheme(palette: AccentPalette) = buildThemeV2 {
     name = "HermesTheme" + palette.name.takeIf { palette != AccentPalette.Blue }.orEmpty()

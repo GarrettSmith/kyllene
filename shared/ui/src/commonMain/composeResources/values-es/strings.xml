@@ -51,6 +51,15 @@
     <string name="accent_orange">Naranja</string>
     <string name="accent_pink">Rosa</string>
     <string name="accent_teal">Turquesa</string>
+    <string name="accent_custom">Personalizado</string>
+    <string name="accent_custom_title">Color de acento personalizado</string>
+    <string name="accent_hue">Tono</string>
+    <string name="accent_saturation">Saturación</string>
+    <string name="accent_brightness">Brillo</string>
+    <string name="accent_saturation_brightness">Saturación y brillo</string>
+    <string name="accent_hex">Hex</string>
+    <string name="accent_hex_invalid">Escribe un color como #RRGGBB.</string>
+    <string name="accent_custom_adjusted">Ajustado en modo claro u oscuro para que el texto se lea bien.</string>
     <string name="settings_app_icon">Icono de la app</string>
     <string name="settings_language">Idioma</string>
     <string name="settings_language_system">Predeterminado del sistema</string>

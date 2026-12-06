@@ -91,10 +91,13 @@ data class AppSettings(
     /** Dark mode uses true black backgrounds (OLED). */
     val pureBlack: Boolean = false,
     /**
-     * The accent preset's name (the design system's `AccentPalette`). A string, not an enum, so a preset that a
-     * newer version added reads as the default here instead of making the whole stored settings unreadable.
+     * The accent preset's name (the design system's `AccentPalette`), or a custom colour as `#RRGGBB`. A string, not
+     * an enum, so a preset that a newer version added reads as the default here instead of making the whole stored
+     * settings unreadable.
      */
     val accent: String = DEFAULT_ACCENT,
+    /** Last explicitly saved custom accent, retained while [accent] selects System or a preset. */
+    val customAccent: String? = null,
     /**
      * The colored glows: behind the top of each screen; under prompts, the app mark, Send, New chat, the main
      * buttons and live subagent cards; on the voice screen; and the assistant edge's halo. Off, all flat.
@@ -308,12 +311,18 @@ class SettingsStore(private val store: KeyValueStore, private val scope: Corouti
         scope.launch {
             val stored = store.get(KEY)?.let { runCatching { HermesJson.decodeFromString(AppSettings.serializer(), it) }.getOrNull() }
             // An update made before the read finished wins over the stored copy.
-            _settings.compareAndSet(null, stored ?: AppSettings())
+            val restored = (stored ?: AppSettings()).let { settings ->
+                if (settings.customAccent == null && settings.accent.isCustomAccentHex()) settings.copy(customAccent = settings.accent) else settings
+            }
+            _settings.compareAndSet(null, restored)
         }
     }
 
     fun update(transform: (AppSettings) -> AppSettings) {
-        val next = _settings.updateAndGet { transform(it ?: AppSettings()) } ?: return
+        val next = _settings.updateAndGet { current ->
+            val transformed = transform(current ?: AppSettings())
+            if (transformed.customAccent == null && transformed.accent.isCustomAccentHex()) transformed.copy(customAccent = transformed.accent) else transformed
+        } ?: return
         scope.launch {
             writes.withLock {
                 // Only the newest value matters if several writes queue up.
@@ -326,3 +335,5 @@ class SettingsStore(private val store: KeyValueStore, private val scope: Corouti
         const val KEY = "settings.v1"
     }
 }
+
+private fun String.isCustomAccentHex(): Boolean = matches(Regex("#[0-9a-fA-F]{6}"))

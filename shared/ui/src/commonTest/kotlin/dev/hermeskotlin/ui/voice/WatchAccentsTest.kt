@@ -26,6 +26,15 @@ class WatchAccentsTest {
     }
 
     @Test
+    fun aCustomColourSendsItsDarkColors() {
+        // Already readable on dark, so it goes as picked.
+        val custom = watchAccent("#7AA5FF")
+        assertEquals(0xFF7AA5FF.toInt(), custom.fill)
+        assertEquals(0xFF0A0A0C.toInt(), custom.onFill)
+        assertNotEquals(watchAccent("Blue").revision, custom.revision)
+    }
+
+    @Test
     fun anUnknownPresetIsBlueAndEachPresetHasItsOwnRevision() {
         assertEquals(watchAccent("Blue"), watchAccent("Mauve"))
         val revisions = listOf("Blue", "Violet", "Green", "Orange", "Pink", "Teal").map { watchAccent(it).revision }

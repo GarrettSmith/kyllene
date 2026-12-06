@@ -195,6 +195,32 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun customAccentSurvivesPresetSelectionsAndStoreReload() = runTest {
+        val disk = InMemoryKeyValueStore()
+        val first = SettingsStore(disk, backgroundScope)
+        first.settings.filterNotNull().first()
+        first.update { it.copy(accent = "#2F6BF5", customAccent = "#2F6BF5") }
+        advanceUntilIdle()
+
+        first.update { it.copy(accent = "Blue") }
+        advanceUntilIdle()
+        first.update { it.copy(accent = "Violet") }
+        advanceUntilIdle()
+
+        val reopened = SettingsStore(disk, backgroundScope).settings.filterNotNull().first()
+        assertEquals("Violet", reopened.accent)
+        assertEquals("#2F6BF5", reopened.customAccent)
+    }
+
+    @Test
+    fun legacyActiveCustomAccentBackfillsRetainedCustomAccent() = runTest {
+        val disk = InMemoryKeyValueStore()
+        disk.put("settings.v1", """{"accent":"#AABBCC"}""")
+        val reopened = SettingsStore(disk, backgroundScope).settings.filterNotNull().first()
+        assertEquals("#AABBCC", reopened.customAccent)
+    }
+
+    @Test
     fun pinnedStaysOpenUntilFoldedAndRemembersIt() = runTest {
         val disk = InMemoryKeyValueStore()
         // Settings saved before the option existed show every pinned chat.

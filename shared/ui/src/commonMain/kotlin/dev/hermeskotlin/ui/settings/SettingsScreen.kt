@@ -140,6 +140,7 @@ import com.composables.icons.lucide.Folder
 import com.composables.icons.lucide.MessagesSquare
 import com.composables.icons.lucide.Moon
 import com.composables.icons.lucide.Phone
+import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Send
 import com.composables.icons.lucide.ShieldAlert
@@ -256,6 +257,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.input.ImeAction
+import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Search
 import dev.hermeskotlin.designsystem.components.TextField
 import dev.hermeskotlin.ui.resources.*
@@ -607,7 +609,10 @@ internal fun SettingsView(
                     Field(stringResource(Res.string.settings_accent), detail = stringResource(Res.string.settings_accent_detail)) {
                         AccentPicker(
                             selected = AccentPalette.named(settings.accent),
-                            onSelect = { palette -> onUpdate { it.copy(accent = palette.name) } },
+                            selectedName = settings.accent,
+                            onSelect = { name -> onUpdate { it.copy(accent = name) } },
+                            savedCustomAccent = settings.customAccent?.let { AccentPalette.named(it) },
+                            onSaveCustom = { name -> onUpdate { it.copy(accent = name, customAccent = name) } },
                         )
                     }
                     Divider()
@@ -1603,38 +1608,82 @@ internal fun IconTile(icon: ImageVector) {
 
 /**
  * One 30dp swatch per accent preset, drawn in the accent the current light or dark scheme would use, the
- * picked one ringed in its own colour. Each is a 48dp touch target; on a narrow phone or with a large display
- * size the row wraps.
+ * picked one ringed in its own colour, then Custom, which opens [CustomAccentDialog]: a plus until a custom colour
+ * is saved, then that colour. Each is a 48dp touch target; on a narrow phone or with a large display size the row
+ * wraps.
  */
 @Composable
-private fun AccentPicker(selected: AccentPalette, onSelect: (AccentPalette) -> Unit) {
+internal fun AccentPicker(
+    selected: AccentPalette,
+    selectedName: String,
+    onSelect: (String) -> Unit,
+    savedCustomAccent: AccentPalette? = selected.takeIf { it.seed != null },
+    onSaveCustom: (String) -> Unit = onSelect,
+) {
     val dark = Theme[colors][background].luminance() < 0.5f
-    FlowRow(Modifier.selectableGroup()) {
-        AccentPalette.all.forEach { palette ->
-            val isSelected = palette == selected
-            val color = if (dark) palette.dark.accent else palette.light.accent
-            // A colour's name, tooltip and all, in the app's language.
-            val name = accentName(palette)
-            // A colour's name, for a pointer that rests on it.
-            Tooltip(name) {
-                Box(
-                    Modifier
-                        .size(MinTouchTarget)
-                        .clip(CircleShape)
-                        .handCursor()
-                        .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(palette) })
-                        .semantics { contentDescription = name },
-                    contentAlignment = Alignment.Center,
-                ) {
+    var customizing by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
+            AccentPalette.all.forEach { palette ->
+                AccentSwatch(accentName(palette), if (dark) palette.dark.accent else palette.light.accent, selectedName == palette.name) { onSelect(palette.name) }
+            }
+        }
+        val custom = savedCustomAccent
+        AccentSwatch(
+            stringResource(Res.string.accent_custom),
+            custom?.let { if (dark) it.dark.accent else it.light.accent },
+            selected = custom != null && selectedName == custom.name,
+            swatchIcon = Lucide.Pencil,
+
+        ) { customizing = true }
+    }
+    CustomAccentDialog(
+        visible = customizing,
+        // A preset starts the sliders where its swatch is, so the first nudge is from what's on screen.
+        initial = savedCustomAccent?.seed ?: selected.seed ?: if (dark) selected.dark.accent else selected.light.accent,
+        onDismiss = { customizing = false },
+        onSave = { palette ->
+            customizing = false
+            onSaveCustom(palette.name)
+        },
+    )
+}
+
+/** An accent picker's swatch; a null [color] draws an unfilled swatch, for a custom colour not yet picked. */
+@Composable
+internal fun AccentSwatch(name: String, color: Color?, selected: Boolean, swatchIcon: ImageVector? = null, onClick: () -> Unit) {
+    // A colour's name, for a pointer that rests on it.
+    Tooltip(name) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier
+                    .size(MinTouchTarget)
+                    .clip(CircleShape)
+                    .handCursor()
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                    .semantics { contentDescription = name },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (color == null) {
+                    Box(Modifier.size(30.dp).border(2.dp, Theme[colors][textMuted], CircleShape), contentAlignment = Alignment.Center) {
+                        UnstyledIcon(swatchIcon ?: Lucide.Plus, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(15.dp))
+                    }
+                } else {
                     Box(
                         Modifier
-                            .size(38.dp)
-                            .border(2.dp, if (isSelected) color else Color.Transparent, CircleShape)
-                            .padding(4.dp)
+                            .size(if (selected) 38.dp else 30.dp)
+                            .then(if (selected) Modifier.border(2.dp, color, CircleShape).padding(4.dp) else Modifier)
                             .background(color, CircleShape),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        swatchIcon?.let { icon ->
+                            val iconColor = if (color.luminance() > 0.179f) Color.Black else Color.White
+                            UnstyledIcon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(14.dp))
+                        }
+                    }
                 }
             }
+
         }
     }
 }
@@ -1746,7 +1795,7 @@ private fun TextSizeSlider(selected: TextSize, onSelect: (TextSize) -> Unit) {
     }
 }
 
-private val SLIDER_THUMB = 22.dp
+internal val SLIDER_THUMB = 22.dp
 
 /** The theme modes as the Theme control names them. */
 @Composable

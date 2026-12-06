@@ -5,7 +5,7 @@ import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.wearlink.WatchAccent
 
 /**
- * The accent preset called [name] as the watch draws it: its dark colors, since the watch is always dark. The
+ * The accent preset or custom colour called [name] as the watch draws it: its dark colors, since the watch is always dark. The
  * soft tint goes opaque as the watch's dim accent.
  */
 fun watchAccent(name: String?): WatchAccent {

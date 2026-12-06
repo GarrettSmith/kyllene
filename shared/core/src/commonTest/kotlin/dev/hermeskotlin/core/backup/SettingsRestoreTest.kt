@@ -145,6 +145,22 @@ class SettingsRestoreTest {
     }
 
     @Test
+    fun customAccentIsBackedUpAndRestoredAlongsideTheSelectedAccent() = runTest {
+        val install = TestInstall(this)
+        install.current()
+        install.settings.update { it.copy(accent = "#2F6BF5", customAccent = "#2F6BF5") }
+        val section = SettingsSection(install.settings, install.checks, install.gateways)
+
+        val written = section.export()
+        assertEquals("#2F6BF5", written.jsonObject["accent"].toString().trim('"'))
+        assertEquals("#2F6BF5", written.jsonObject["customAccent"].toString().trim('"'))
+
+        section.restore(Json.parseToJsonElement("""{"accent":"Teal","customAccent":"#2F6BF5"}"""), headerFrom("android"))
+        assertEquals("Teal", install.current().accent)
+        assertEquals("#2F6BF5", install.current().customAccent)
+    }
+
+    @Test
     fun phoneOnlySettingsAreStillWrittenByEveryDevice() = runTest {
         val install = TestInstall(this)
         install.current()
