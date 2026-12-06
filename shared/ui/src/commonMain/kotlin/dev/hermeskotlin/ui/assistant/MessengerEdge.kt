@@ -80,8 +80,8 @@ internal fun MessengerEdge(model: AssistantPanelModel, modifier: Modifier = Modi
 internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(CORNER)) {
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        reveal.animateTo(6f, tween(140))
-        reveal.animateTo(1f, tween(320))
+        reveal.animateTo(6f, tween(280))
+        reveal.animateTo(1f, tween(640))
     }
 
     // Laps per second; the brightness of the trail; how much of the unlit rim still shows.
@@ -154,7 +154,7 @@ internal fun AssistantEdge(mood: EdgeMood, level: Float, modifier: Modifier = Mo
                     EdgeCorner(androidx.compose.ui.geometry.Offset(r.left + r.bottomLeftCornerRadius.x, r.bottom - r.bottomLeftCornerRadius.y), r.bottomLeftCornerRadius.x),
                 )
             }
-            if (supportsSmoothEdgeFalloff()) drawEdgeFalloff(brush, outline, corners, scale)
+            if (supportsSmoothEdgeFalloff()) drawEdgeFalloff(brush, outline, corners, scale, reveal.value)
             else {
                 // Android 8's hardware renderer cannot nest ComposeShaders.
                 for ((width, alpha) in listOf(28.dp to 0.18f, 12.dp to 0.4f, 4.dp to 1f)) {

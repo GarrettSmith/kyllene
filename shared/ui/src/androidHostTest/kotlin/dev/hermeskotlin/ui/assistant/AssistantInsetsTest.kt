@@ -56,6 +56,7 @@ class AssistantInsetsTest {
     fun pageReachesBottomWhileControlsClearNavigationAndIme() {
         lateinit var view: View
         var page = androidx.compose.ui.graphics.Color.Unspecified
+        var measuredTop: Float? = null
         compose.setContent {
             HermesTheme(ColorScheme.Light) {
                 page = Theme[colors][background]
@@ -65,6 +66,7 @@ class AssistantInsetsTest {
                     AssistantCard(
                         AssistantCardState(AssistantPhase.SignedOut), NoActions, false,
                         {}, {}, {}, {}, {},
+                        onCardTop = { measuredTop = it },
                     )
                 }
             }
@@ -87,13 +89,17 @@ class AssistantInsetsTest {
             val image = compose.onNodeWithTag("screen").captureToImage().toPixelMap()
             assertEquals(page, image[image.width / 2, image.height - 5], "Card paint must extend behind navigation ($nav)")
             val closed = compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot
+            val closedTop = requireNotNull(measuredTop)
+            assertTrue(closedTop > 0f && closedTop < closed.top, "Report actual card top, not its controls or window top")
             assertTrue(closed.bottom <= image.height - nav, "Controls must clear navigation: $closed")
             inset(nav, 600)
             val open = compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot
             assertTrue(open.bottom <= image.height - 600, "Controls must clear IME: $open")
             assertEquals((600 - nav).toFloat(), closed.bottom - open.bottom, "IME consumes navigation overlap exactly once")
+            assertEquals((600 - nav).toFloat(), closedTop - requireNotNull(measuredTop), "Glow geometry follows measured IME layout")
             inset(nav)
             assertEquals(closed, compose.onNodeWithText("Open Kyllene").fetchSemanticsNode().boundsInRoot)
+            assertEquals(closedTop, measuredTop, "Returning to settled layout restores exact glow anchor")
         }
     }
 
@@ -117,15 +123,15 @@ class AssistantInsetsTest {
         fun profile(image: androidx.compose.ui.graphics.PixelMap): List<Float> =
             (image.height / 4 until image.height * 3 / 4).map { y -> image[1, y].luminance() }
         val initial = frame(0)
-        val growing = frame(48)
-        val peak = frame(112)
-        val returning = frame(160)
-        val settled = frame(160)
+        val growing = frame(96)
+        val peak = frame(224)
+        val returning = frame(320)
+        val settled = frame(320)
         assertEquals(0, width(initial), "No zero-width hairline")
         assertTrue(width(growing) > 0, "Visible growth from the edge")
         assertTrue(profile(growing).let { it.max() - it.min() } > 0.04f, "First visible entry uses the spinning highlight, not a uniform pulse")
         assertTrue(profile(peak).let { it.max() - it.min() } > 0.04f, "Peak retains the spinning profile")
-        assertTrue(width(peak) > width(settled) * 2.8f, "Prior triple-width peak reached within 160ms: ${width(growing)}, ${width(peak)}, ${width(returning)}, ${width(settled)}")
+        assertTrue(width(peak) > width(settled) * 2.8f, "Expanded peak reached within 320ms: ${width(growing)}, ${width(peak)}, ${width(returning)}, ${width(settled)}")
         assertTrue(width(returning) in (width(settled) + 1) until width(peak), "Smooth return through intermediate widths")
         val before = frame(32)
         val after = frame(160)

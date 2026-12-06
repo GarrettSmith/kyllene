@@ -26,7 +26,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.background
-import dev.hermeskotlin.designsystem.accent
+import dev.hermeskotlin.designsystem.LocalAccentPalette
+import dev.hermeskotlin.designsystem.components.LocalGlow
 import dev.hermeskotlin.designsystem.colors
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCompositionContext
@@ -181,8 +182,23 @@ class HeraldAssistSession(context: Context) :
                 onOpenScreenSettings = ::openScreenSettings,
                 onClose = ::hide,
                 edgeHost = { EdgeWindow(it) },
+                onCardTop = ::updateCardTop,
             )
         }
+    }
+
+    private fun updateCardTop(top: Float?) {
+        val dim = backdrop ?: return
+        val decor = panelWindow?.window?.decorView ?: return
+        val cardScreen = IntArray(2)
+        val cardWindow = IntArray(2)
+        val edgeScreen = IntArray(2)
+        decor.getLocationOnScreen(cardScreen)
+        decor.getLocationInWindow(cardWindow)
+        dim.getLocationOnScreen(edgeScreen)
+        // Compose measures the settled card. WM translates only its surface during entry/exit.
+        // Map sibling windows explicitly: the card excludes status space, the backdrop does not.
+        dim.setPanelTop(top?.let { it + cardScreen[1] - cardWindow[1] - edgeScreen[1] })
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
@@ -270,9 +286,11 @@ class HeraldAssistSession(context: Context) :
     @Composable
     private fun EdgeWindow(content: @Composable () -> Unit) {
         val lightNavigation = Theme[colors][background].luminance() > 0.5f
-        val accent = Theme[colors][accent].toArgb()
+        // Same base accent as the outline's rim in both themes, not its bright head.
+        val accent = LocalAccentPalette.current.light.accent.toArgb()
+        val glow = LocalGlow.current
         SideEffect {
-            backdrop?.setAccent(accent)
+            backdrop?.setAccent(accent, glow)
             val card = panelWindow?.window ?: return@SideEffect
             WindowCompat.getInsetsController(card, card.decorView).isAppearanceLightNavigationBars = lightNavigation
         }

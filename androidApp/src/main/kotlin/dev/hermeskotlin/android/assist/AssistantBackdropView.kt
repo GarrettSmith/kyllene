@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.view.View
 import android.view.animation.AnimationUtils
@@ -16,9 +17,11 @@ internal class AssistantBackdropView(context: Context) : View(context) {
     private val gradient = LinearGradient(0f, 0f, 0f, 1f,
         Color.TRANSPARENT, Color.argb(61, 0, 0, 0), Shader.TileMode.CLAMP)
     private val gradientMatrix = android.graphics.Matrix()
-    private var crest: LinearGradient? = null
+    private var glow: RadialGradient? = null
     private var accentColor: Int? = null
-    private val crestMatrix = android.graphics.Matrix()
+    private val glowMatrix = android.graphics.Matrix()
+    private var panelTop: Float? = null
+    private var glowEnabled = true
     private val easing = AnimationUtils.loadInterpolator(context, android.R.interpolator.fast_out_slow_in)
     private var awaitingDraw = false
     private var awaitingCommit = false
@@ -35,23 +38,39 @@ internal class AssistantBackdropView(context: Context) : View(context) {
         override fun run() {
             val elapsed = android.os.SystemClock.uptimeMillis() - startedAt
             reveal = easing.getInterpolation((elapsed.toFloat() / entryDuration).coerceIn(0f, 1f))
+            glowReveal = reveal
             if (reveal < 1f) postOnAnimation(this)
         }
     }
     private var exiting = false
 
     /** The panel supplies its resolved theme accent, including system and custom colours. */
-    fun setAccent(color: Int) {
-        if (accentColor == color) return
+    fun setAccent(color: Int, enabled: Boolean = true) {
+        glowEnabled = enabled
+        if (accentColor == color) {
+            invalidate()
+            return
+        }
         accentColor = color
-        fun brighten(channel: Int) = channel + ((255 - channel) * 0.35f).toInt()
-        val bright = Color.rgb(brighten(Color.red(color)), brighten(Color.green(color)), brighten(Color.blue(color)))
-        val transparent = bright and 0x00ffffff
-        crest = LinearGradient(0f, 0f, 0f, 1f,
-            intArrayOf(transparent, (112 shl 24) or transparent, transparent),
-            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+        val rgb = color and 0x00ffffff
+        // A broad, bottom-anchored ellipse; no highlight travels with the dim front.
+        glow = RadialGradient(0f, 0f, 1f,
+            intArrayOf((82 shl 24) or rgb, (56 shl 24) or rgb, (18 shl 24) or rgb, rgb),
+            floatArrayOf(0f, 0.4f, 0.75f, 1f), Shader.TileMode.CLAMP)
         invalidate()
     }
+
+    /** Settled card top in this stationary window's coordinates, not its native entry translation. */
+    fun setPanelTop(top: Float?) {
+        panelTop = top?.takeIf { it.isFinite() }
+        invalidate()
+    }
+
+    var glowReveal = 0f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            invalidate()
+        }
 
     var reveal = 0f
         set(value) {
@@ -63,12 +82,14 @@ internal class AssistantBackdropView(context: Context) : View(context) {
         clearAnimation()
         exiting = false
         reveal = 0f
+        glowReveal = 0f
         val scale = assistantWindowAnimationScale(context)
         if (scale == 0f) {
             reveal = 1f
+            glowReveal = 1f
             return
         }
-        entryDuration = (AnimationUtils.loadAnimation(context, R.anim.assistant_enter).duration * 2 * scale).toLong().coerceAtLeast(1L)
+        entryDuration = (AnimationUtils.loadAnimation(context, R.anim.assistant_enter).duration * 4 * scale).toLong().coerceAtLeast(1L)
         // onShow precedes attachment and cold Compose can delay the first painted frame.
         // A legacy Animation can finish before that frame; don't spend the sweep invisibly.
         awaitingDraw = true
@@ -82,7 +103,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (awaitingDraw && crest != null) {
+        if (awaitingDraw && accentColor != null) {
             awaitingDraw = false
             awaitingCommit = true
             // Start after this buffer reaches the renderer, not while the first window traversal
@@ -93,6 +114,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
                 postOnAnimation(start)
             }
         }
+        paint.alpha = 255
         val alpha = (255 * 0.24f).toInt()
         if (exiting || reveal >= 1f) {
             paint.shader = null
@@ -108,15 +130,16 @@ internal class AssistantBackdropView(context: Context) : View(context) {
             paint.shader = gradient
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        if (!exiting && reveal > 0f && reveal < 1f) {
-            crest?.let {
-                val feather = height * 0.24f
-                val front = height - (height + feather) * reveal
-                val radius = height * 0.055f
-                crestMatrix.setScale(1f, radius * 2f)
-                crestMatrix.postTranslate(0f, front + feather * 0.15f - radius)
-                it.setLocalMatrix(crestMatrix)
-                paint.shader = it
+        if (glowEnabled && glowReveal > 0f && width > 0) {
+            val top = panelTop
+            val shader = glow
+            if (top != null && shader != null) {
+                val cutoff = top - height * 0.25f
+                glowMatrix.setScale(width * 0.85f, (height - cutoff).coerceAtLeast(1f))
+                glowMatrix.postTranslate(width / 2f, height.toFloat())
+                shader.setLocalMatrix(glowMatrix)
+                paint.alpha = (255 * glowReveal).toInt()
+                paint.shader = shader
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
             }
         }

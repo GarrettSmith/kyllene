@@ -26,9 +26,19 @@ internal interface EdgeCornerShape : Shape {
 // Interpolating their already-composited colors preserves brightness even on the translucent rim.
 private val DEPTHS = listOf(0f, 1f, 3f, 6f, 9f, 14f)
 private val WEIGHTS = listOf(listOf(1f, 1f, 0f, 0f, 0f, 0f), listOf(0f, 0f, 1f, 0.5f, 0f, 0f), listOf(0f, 0f, 1f, 1f, 0.625f, 0f))
+// Hold the core farther inward during the entrance, then drop into a lighter outer tail.
+// Both profiles use the same continuous gradients and the same 14dp extent.
+private val EXPANDED_WEIGHTS = listOf(listOf(1f, 1f, 1f, 0.65f, 0f, 0f), listOf(0f, 0f, 0f, 0.35f, 0f, 0f), listOf(0f, 0f, 0f, 0f, 0.3f, 0f))
 
-internal fun DrawScope.drawEdgeFalloff(brush: Brush, outline: Outline, corners: List<EdgeCorner>, scale: Float) {
+internal fun DrawScope.drawEdgeFalloff(brush: Brush, outline: Outline, corners: List<EdgeCorner>, scale: Float, reveal: Float = 1f) {
     if (scale <= 0f) return
+    // Voice still changes width, not the entrance profile. Smoothstep rejoins the exact old rim
+    // with zero profile velocity as the unchanged 6x -> 1x reveal finishes.
+    val expansion = ((reveal - 1f) / 5f).coerceIn(0f, 1f)
+    val blend = expansion * expansion * (3f - 2f * expansion)
+    val profile = if (blend == 0f) WEIGHTS else WEIGHTS.zip(EXPANDED_WEIGHTS).map { (resting, expanded) ->
+        resting.zip(expanded).map { (a, b) -> a + (b - a) * blend }
+    }
     val unit = 1.dp.toPx() * scale
     val canvas = drawContext.canvas
     val paint = Paint().apply { isAntiAlias = false }
@@ -41,7 +51,7 @@ internal fun DrawScope.drawEdgeFalloff(brush: Brush, outline: Outline, corners: 
     val middle = Brush.composite(outer, scaled(0.4f), BlendMode.SrcOver)
     val core = Brush.composite(middle, sweep, BlendMode.SrcOver)
     val zones = listOf(core, middle, outer)
-    fun gradient(shader: (List<Float>) -> Brush): Brush = zones.zip(WEIGHTS).map { (zone, weights) ->
+    fun gradient(shader: (List<Float>) -> Brush): Brush = zones.zip(profile).map { (zone, weights) ->
         Brush.composite(zone, shader(weights), BlendMode.DstIn)
     }.reduce { a, b -> Brush.composite(a, b, BlendMode.Plus) }
     val bounds = when (outline) {

@@ -48,9 +48,9 @@ class MessengerEdgeRenderingTest {
             }
             return image
         }
-        mainClock.advanceTimeBy(40, ignoreFrameDuration = true)
-        capture("opening-040ms")
-        mainClock.advanceTimeBy(100, ignoreFrameDuration = true)
+        mainClock.advanceTimeBy(80, ignoreFrameDuration = true)
+        capture("opening-080ms")
+        mainClock.advanceTimeBy(200, ignoreFrameDuration = true)
         val image = capture("peak-spatial")
         val pixels = image.toPixelMap()
         // Sample through the complete 6x peak halo, including the zero-alpha end.
@@ -68,20 +68,73 @@ class MessengerEdgeRenderingTest {
         assertTrue(corner.max() - corner.min() > 0.025f, "Must sample a visible corner halo: $corner")
         assertTrue(straightJump < 0.055f, "Peak straight-edge spatial jump was $straightJump; profile=$straight")
         assertTrue(cornerJump < 0.055f, "Peak corner spatial jump was $cornerJump; profile=$corner")
-        mainClock.advanceTimeBy(160, ignoreFrameDuration = true)
-        capture("return-300ms")
-        mainClock.advanceTimeBy(160, ignoreFrameDuration = true)
-        val resting = capture("resting-460ms").toPixelMap()
+        mainClock.advanceTimeBy(320, ignoreFrameDuration = true)
+        val returning = capture("return-600ms").toPixelMap()
+        assertTrue((40..320).any { y -> luminance(returning[16, y]) > 16f / 255f + 0.01f },
+            "The outline must still be settling after the old 460ms entrance")
+        mainClock.advanceTimeBy(320, ignoreFrameDuration = true)
+        val resting = capture("resting-920ms").toPixelMap()
         assertTrue(kotlin.math.abs(luminance(resting[30, 180]) - 16f / 255f) < 0.01f,
-            "The halo must return to resting width on the unchanged 460ms schedule")
+            "The halo must return to resting width on the doubled 920ms schedule")
         mainClock.advanceTimeBy(500, ignoreFrameDuration = true)
-        val spinning = capture("spinning-960ms").toPixelMap()
+        val spinning = capture("spinning-1420ms").toPixelMap()
         assertTrue((40..320).any { y -> kotlin.math.abs(luminance(resting[1, y]) - luminance(spinning[1, y])) > 0.05f },
             "The highlight must keep rotating after the entrance settles")
     }
 
     @Test
-    fun restingRimKeepsLegacyCoreAndIntegratedBrightnessAtEverySweepOpacity() {
+    fun expandedRevealHoldsAnOpaqueInnerShoulderThenFallsOffMoreSteeply() = runComposeUiTest {
+        for (alpha in listOf(0.18f, 0.7f, 1f)) {
+            val pixels = raster(alpha, 6f).toPixelMap()
+            val core = 1f - (1f - alpha) * (1f - 0.4f * alpha) * (1f - 0.18f * alpha)
+            assertTrue(pixels[18, 180].alpha > core * 0.9f,
+                "Expanded inner shoulder must retain the core opacity at 3dp: alpha=$alpha actual=${pixels[18, 180].alpha}")
+            assertTrue(pixels[36, 180].alpha > core * 0.65f,
+                "Expanded inward fill must remain substantial at 6dp: alpha=$alpha")
+            assertTrue(pixels[54, 180].alpha < 0.18f * alpha * 0.4f,
+                "Expanded outer tail must fall more steeply by 9dp: alpha=$alpha")
+            val profile = (0..85).map { pixels[it, 180].alpha }
+            assertTrue(profile.zipWithNext().all { (a, b) -> b <= a + 0.005f }, "No bands in the inward profile: $profile")
+            assertTrue(profile.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) < 0.055f }, "Falloff must stay continuous: $profile")
+            assertTrue(pixels[84, 180].alpha < 0.005f, "Keep the original 84px expanded extent")
+        }
+    }
+
+    @Test
+    fun profileSettlesContinuouslyBackToTheExactLegacyRim() = runComposeUiTest {
+        for (alpha in listOf(0.18f, 0.7f, 1f)) {
+            var previous = raster(alpha, 1f).toPixelMap()
+            for (step in 1..100) {
+                val current = raster(alpha, 1f + step / 1000f).toPixelMap()
+                assertTrue((0..20).all { kotlin.math.abs(previous[it, 180].alpha - current[it, 180].alpha) < 0.015f },
+                    "No profile snap near settled width: alpha=$alpha step=$step")
+                previous = current
+            }
+        }
+    }
+
+    @Test
+    fun entranceProfileBlendsSmoothlyIndependentlyOfVoiceWidth() = runComposeUiTest {
+        for (scale in listOf(1f, 1.6f, 6f)) {
+            val resting = raster(0.7f, scale, reveal = 1f).toPixelMap()
+            val peak = raster(0.7f, scale, reveal = 6f).toPixelMap()
+            for (reveal in listOf(0f, 0.5f, 1f, 1.001f, 2f, 3.5f, 5f, 6f)) {
+                val pixels = raster(0.7f, scale, reveal = reveal).toPixelMap()
+                val expansion = ((reveal - 1f) / 5f).coerceIn(0f, 1f)
+                val blend = expansion * expansion * (3f - 2f * expansion)
+                for (depth in 0..85) {
+                    val expected = resting[depth, 180].alpha * (1f - blend) + peak[depth, 180].alpha * blend
+                    assertTrue(kotlin.math.abs(pixels[depth, 180].alpha - expected) < 0.02f,
+                        "Profile must follow reveal, not voice width: scale=$scale reveal=$reveal depth=$depth")
+                    if (reveal <= 1f) assertTrue(pixels[depth, 180] == resting[depth, 180],
+                        "Opening and settled profiles must be exactly legacy at scale=$scale depth=$depth")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun restingRimKeepsLegacyCoreAndIntegratedBrightnessAtEverySweepOpacity() = runComposeUiTest {
         for (alpha in listOf(0.18f, 0.7f, 1f)) {
             val image = raster(alpha, 1f)
             val pixels = image.toPixelMap()
@@ -97,7 +150,7 @@ class MessengerEdgeRenderingTest {
     }
 
     @Test
-    fun reportedCornerOriginDoesNotIntroduceARadialToStraightSeam() {
+    fun reportedCornerOriginDoesNotIntroduceARadialToStraightSeam() = runComposeUiTest {
         for (scale in listOf(1f, 6f)) for (onlyFirst in listOf(false, true)) {
             val pixels = raster(1f, scale, 4f, onlyFirst).toPixelMap()
             for (depth in 6..38) {
@@ -109,7 +162,7 @@ class MessengerEdgeRenderingTest {
         }
     }
 
-    private fun raster(alpha: Float, scale: Float, origin: Float = 0f, onlyFirst: Boolean = false): androidx.compose.ui.graphics.ImageBitmap {
+    private fun raster(alpha: Float, scale: Float, origin: Float = 0f, onlyFirst: Boolean = false, reveal: Float = scale): androidx.compose.ui.graphics.ImageBitmap {
         val image = androidx.compose.ui.graphics.ImageBitmap(360, 640)
         val corners = listOf(EdgeCorner(androidx.compose.ui.geometry.Offset(36f, 36f), 36f),
             EdgeCorner(androidx.compose.ui.geometry.Offset(324f, 36f), 36f),
@@ -128,7 +181,7 @@ class MessengerEdgeRenderingTest {
             androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr,
             androidx.compose.ui.graphics.Canvas(image), androidx.compose.ui.geometry.Size(360f, 640f)) {
             drawEdgeFalloff(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.White.copy(alpha = alpha), Color.White.copy(alpha = alpha))),
-                outline, corners, scale)
+                outline, corners, scale, reveal = reveal)
         }
         return image
     }

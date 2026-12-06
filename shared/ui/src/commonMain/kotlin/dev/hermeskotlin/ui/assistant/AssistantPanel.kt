@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,6 +51,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -162,6 +165,7 @@ fun AssistantPanel(
     onOpenScreenSettings: () -> Unit,
     onClose: () -> Unit,
     edgeHost: @Composable (@Composable () -> Unit) -> Unit = { it() },
+    onCardTop: (Float?) -> Unit = {},
 ) {
     val settings = koinInject<SettingsStore>().settings.collectAsState().value ?: return
     val dark = when (settings.theme) {
@@ -184,7 +188,7 @@ fun AssistantPanel(
             LocalGlow provides settings.glow,
             LocalDensity provides Density(density.density, density.fontScale * settings.textSize.scale),
         ) {
-            ProvideAppWords { Panel(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose, edgeHost) }
+            ProvideAppWords { Panel(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose, edgeHost, onCardTop) }
         }
     }
 }
@@ -199,6 +203,7 @@ private fun Panel(
     onOpenScreenSettings: () -> Unit,
     onClose: () -> Unit,
     edgeHost: @Composable (@Composable () -> Unit) -> Unit,
+    onCardTop: (Float?) -> Unit,
 ) {
     // Android dims behind the card; the edge has an independent, stationary animation owner.
     edgeHost { MessengerEdge(model, Modifier.fillMaxSize()) }
@@ -208,7 +213,7 @@ private fun Panel(
             val screen by model.screen.collectAsState()
             CircleOverlay(screen, onCircled = model::circled, onCancel = model::cancelCircling)
         } else {
-            Card(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose)
+            Card(model, microphoneAllowed, onOpenHerald, onAllowMicrophone, onOpenScreenSettings, onClose, onCardTop)
         }
     }
 }
@@ -258,6 +263,7 @@ private fun Card(
     onAllowMicrophone: () -> Unit,
     onOpenScreenSettings: () -> Unit,
     onClose: () -> Unit,
+    onCardTop: (Float?) -> Unit,
 ) {
     val phase by model.phase.collectAsState()
     val session by model.session.collectAsState()
@@ -301,6 +307,7 @@ private fun Card(
             onAllowMicrophone = onAllowMicrophone,
             onOpenScreenSettings = onOpenScreenSettings,
             onClose = onClose,
+            onCardTop = onCardTop,
         )
     }
 }
@@ -319,7 +326,9 @@ internal fun AssistantCard(
     onAllowMicrophone: () -> Unit,
     onOpenScreenSettings: () -> Unit,
     onClose: () -> Unit,
+    onCardTop: (Float?) -> Unit = {},
 ) {
+    DisposableEffect(Unit) { onDispose { onCardTop(null) } }
     // Rounded as the composer is, the app's largest radius.
     val shape = RoundedCornerShape(topStart = Theme[radii][radiusXLarge], topEnd = Theme[radii][radiusXLarge])
     // Lift the painted card above the IME; reserve navigation space inside its background.
@@ -329,6 +338,7 @@ internal fun AssistantCard(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = maxCard)
+                .onGloballyPositioned { onCardTop(it.positionInWindow().y) }
                 .dropShadow(shape, DockShadow)
                 .clip(shape)
                 .background(Theme[colors][background], shape)
