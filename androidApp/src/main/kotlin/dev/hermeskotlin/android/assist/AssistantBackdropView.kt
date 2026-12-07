@@ -16,14 +16,12 @@ internal class AssistantBackdropView(context: Context) : View(context) {
     private val screenLocation = IntArray(2)
     private val screenContent = android.graphics.Rect()
     private var screenGeometry: OpeningScreenGeometry? = null
-    private var screenshotOpenedAt = 0L
     private var screenshotStartedAt: Long? = null
     private val screenshotHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val expireScreenshot = Runnable { openingScreenshot.expire(); invalidate() }
 
     fun boundOpeningScreenshot() {
         screenshotHandler.removeCallbacks(expireScreenshot)
-        screenshotOpenedAt = android.os.SystemClock.uptimeMillis()
         screenshotStartedAt = null
         // Also release the borrowed reference when no frames are delivered.
         screenshotHandler.postDelayed(expireScreenshot, 300L)
@@ -31,6 +29,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
 
     fun cancelOpeningScreenshot() {
         screenshotHandler.removeCallbacks(expireScreenshot)
+        screenshotStartedAt = null
         openingScreenshot.cancel()
         invalidate()
     }
@@ -47,6 +46,9 @@ internal class AssistantBackdropView(context: Context) : View(context) {
         if (awaitingCommit) {
             awaitingCommit = false
             startedAt = android.os.SystemClock.uptimeMillis()
+            // The first buffer contains the admitted bitmap at identity. Do not consume its
+            // contraction while that buffer is waiting for renderer/surface readiness.
+            if (openingScreenshot.hasImage) screenshotStartedAt = startedAt
             postOnAnimation(frame)
         }
     }
@@ -54,7 +56,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
         override fun run() {
             val elapsed = android.os.SystemClock.uptimeMillis() - startedAt
             reveal = panelEntry.interpolator.getInterpolation((elapsed.toFloat() / entryDuration).coerceIn(0f, 1f))
-            if (reveal < 1f) postOnAnimation(this)
+            if (reveal < 1f || openingScreenshot.hasImage) postOnAnimation(this)
         }
     }
     private var exiting = false
@@ -92,11 +94,8 @@ internal class AssistantBackdropView(context: Context) : View(context) {
         super.onDraw(canvas)
         if (openingScreenshot.hasImage || openingScreenshot.accepting) {
             val now = android.os.SystemClock.uptimeMillis()
-            if (screenshotStartedAt == null) {
-                // A cold composition may miss the opening entirely; never start a late animation.
-                if (now - screenshotOpenedAt !in 0..openingScreenshot.joinWindowMillis) openingScreenshot.cancel()
-                screenshotStartedAt = now
-            }
+            // Admission is decided by callback arrival, not by cold first-frame latency.
+            // draw closes admission even without an image; readiness never admits a late one.
             getLocationOnScreen(screenLocation)
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 val insets = rootWindowInsets?.getInsetsIgnoringVisibility(
@@ -108,7 +107,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
                     screenContent.set(insets.left, insets.top, width - insets.right, height - insets.bottom)
                     openingScreenshot.draw(canvas, screenGeometry,
                         screenLocation[0], screenLocation[1], screenContent,
-                        (now - checkNotNull(screenshotStartedAt)).toFloat() / openingScreenshot.durationMillis, now)
+                        screenshotStartedAt?.let { (now - it).toFloat() / openingScreenshot.durationMillis } ?: 0f, now)
                 }
             } else {
                 cancelOpeningScreenshot()
@@ -151,6 +150,7 @@ internal class AssistantBackdropView(context: Context) : View(context) {
     override fun clearAnimation() {
         awaitingDraw = false
         awaitingCommit = false
+        screenshotStartedAt = null
         if (android.os.Build.VERSION.SDK_INT >= 29 && viewTreeObserver.isAlive) {
             viewTreeObserver.unregisterFrameCommitCallback(start)
         }

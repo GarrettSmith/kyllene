@@ -35,7 +35,8 @@ internal class AssistantOpeningScreenshot {
         this.geometry = geometry
         openedAt = now
         // Follow faster native card entries, but never extend screenshot admission or retention
-        // for slow animations. At most 100 ms to join + 180 ms to paint, within the 300 ms cap.
+        // for slow animations. Arrival has at most 100 ms; motion gets at most 180 ms after
+        // first-frame readiness, always truncated by the independent 300 ms retention cap.
         joinWindowMillis = (100 * windowScale).toLong().coerceIn(1L, 100L)
         durationMillis = (180 * windowScale).toLong().coerceIn(1L, 180L)
         accepting = expected && !resume && safe && windowScale.isFinite() && windowScale > 0f &&
