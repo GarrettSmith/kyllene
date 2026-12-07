@@ -17,7 +17,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.graphics.Canvas
+import android.view.View
+import android.view.ViewGroup
 import android.view.inspector.WindowInspector
+import android.widget.TextView
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -56,9 +59,10 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
- * A long press on a picture opens its menu and leaves the clipboard alone; only Copy puts the picture's own file
+ * A long press on a picture opens the platform's floating Copy image toolbar and leaves the clipboard alone; only Copy puts the picture's own file
  * (not the address, not the downscaled preview) on the clipboard.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -98,15 +102,17 @@ class ImageCopyTest {
         compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
 
         compose.onNodeWithContentDescription(PREVIEW).performTouchInput { longClick() }
-        compose.onNodeWithText("Copy image").assertExists()
+        val copy = assertNotNull(nativeCopyAction(), "no floating Copy image toolbar")
+        compose.onNodeWithText("Copy image").assertDoesNotExist()
         assertFalse(clipboard.hasPrimaryClip(), "a long press alone copied")
         captureMenu("inline-copy-image-menu.png")
         // The long press didn't also open the viewer.
         compose.onNodeWithContentDescription(VIEWER).assertDoesNotExist()
 
-        compose.onNodeWithText("Copy image").performClick()
+        compose.runOnIdle { copy.performClick() }
         compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
         assertContentEquals(png, clippedBytes())
+        assertNull(nativeCopyAction(), "the toolbar stayed after Copy")
         // Android 13 and later confirm a copy themselves.
         assertNull(ShadowToast.getLatestToast())
     }
@@ -120,17 +126,19 @@ class ImageCopyTest {
         val before = image.fetchSemanticsNode().boundsInRoot
         captureMenu("inline-before.png")
         image.performTouchInput { longClick() }
-        compose.onNodeWithText("Copy image").assertExists()
+        val copy = assertNotNull(nativeCopyAction(), "no floating Copy image toolbar")
         compose.waitForIdle()
         val opened = image.fetchSemanticsNode().boundsInRoot
+        // The toolbar sits beside the picture it copies.
+        assertNextTo(before.translate(0f, windowTop().toFloat()), copy)
         captureMenu("inline-open.png")
-        // Dismiss using the native popup's back dispatch, without selecting Copy.
+        // The floating toolbar takes no focus, so Back reaches the activity; it ends the toolbar without copying.
         compose.runOnIdle {
-            WindowInspector.getGlobalWindowViews().last().dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
-            WindowInspector.getGlobalWindowViews().last().dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK))
+            val decor = compose.activity.window.decorView
+            decor.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+            decor.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK))
         }
-        compose.waitForIdle()
-        compose.onNodeWithText("Copy image").assertDoesNotExist()
+        assertNull(nativeCopyAction(), "Back left the toolbar up")
         val dismissed = image.fetchSemanticsNode().boundsInRoot
         captureMenu("inline-dismissed.png")
         System.getProperty("rtl.geometry")?.let { File(it, "inline-geometry.txt").writeText("before=$before\nopen=$opened\ndismissed=$dismissed\n") }
@@ -147,19 +155,41 @@ class ImageCopyTest {
         compose.waitUntilExactlyOneExists(hasContentDescription(VIEWER), 5_000)
 
         compose.onNodeWithContentDescription(VIEWER).performTouchInput { longClick() }
-        compose.onNodeWithText("Copy image").assertExists()
+        val copy = assertNotNull(nativeCopyAction(), "no floating Copy image toolbar")
+        compose.onNodeWithText("Copy image").assertDoesNotExist()
         assertFalse(clipboard.hasPrimaryClip(), "a long press alone copied")
         captureMenu("viewer-copy-image-menu.png")
 
-        compose.onNodeWithText("Copy image").performClick()
+        compose.runOnIdle { copy.performClick() }
         compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
         assertContentEquals(png, clippedBytes())
-        // The viewer stays open on its picture, and assistive input can open the same menu.
+        assertNull(nativeCopyAction(), "the toolbar stayed after Copy")
+        // The viewer stays open on its picture, and assistive input can open the same toolbar.
         compose.onNodeWithContentDescription(VIEWER).assertExists()
         val copiedUri = clipboard.primaryClip!!.getItemAt(0).uri
-        compose.onNode(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and androidx.compose.ui.test.hasAnyDescendant(hasContentDescription(VIEWER))).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
-        compose.onNodeWithText("Copy image").assertExists()
+        viewerLongClickAction().performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        assertNotNull(nativeCopyAction(), "assistive long click opened no toolbar")
         assertEquals(copiedUri, clipboard.primaryClip!!.getItemAt(0).uri)
+    }
+
+    @Test
+    fun theViewersToolbarSitsByTheFittedPictureAndEndsWithTheViewer() {
+        showReply()
+        compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
+        compose.onNodeWithContentDescription(PREVIEW).performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription(VIEWER), 5_000)
+
+        // Assistive input has no press point, so the toolbar anchors to the picture as fitted (2000x1200 in a
+        // 360x720 screen leaves 216 px of picture between black bars), not to the full-screen container.
+        viewerLongClickAction().performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        val copy = assertNotNull(nativeCopyAction(), "no floating Copy image toolbar")
+        assertNextTo(androidx.compose.ui.geometry.Rect(0f, 252f, 360f, 468f), copy)
+        captureMenu("viewer-fitted-anchor.png")
+
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.onNodeWithContentDescription(VIEWER).assertDoesNotExist()
+        assertNull(nativeCopyAction(), "the toolbar outlived the viewer")
+        assertFalse(clipboard.hasPrimaryClip())
     }
 
     @Test
@@ -266,10 +296,10 @@ class ImageCopyTest {
         compose.onNodeWithContentDescription("Copy image 2: chart.png").assertExists()
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(REPLY_COPY_THUMBNAIL_TAG), useUnmergedTree = true).fetchSemanticsNodes().size == 2 }
         assertFalse(clipboard.hasPrimaryClip(), "opening the menu copied")
-        assertEquals(2, compose.onAllNodes(androidx.compose.ui.test.hasText("chart.png")).fetchSemanticsNodes().size)
+        assertEquals(2, compose.onAllNodes(androidx.compose.ui.test.hasText("Copy chart.png")).fetchSemanticsNodes().size)
         compose.onNodeWithText("Copy image 1: chart.png").assertDoesNotExist()
         val textBounds = compose.onNodeWithText("Copy text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val imageBounds = compose.onAllNodes(androidx.compose.ui.test.hasText("chart.png"), useUnmergedTree = true).fetchSemanticsNodes()
+        val imageBounds = compose.onAllNodes(androidx.compose.ui.test.hasText("Copy chart.png"), useUnmergedTree = true).fetchSemanticsNodes()
         imageBounds.forEach { assertEquals(textBounds.left, it.boundsInRoot.left, "menu text leading edges") }
         captureMenu("reply-copy-several-menu.png")
 
@@ -382,6 +412,50 @@ class ImageCopyTest {
                 bitmap.recycle()
             }
         }
+    }
+
+    private fun viewerLongClickAction() = compose.onNode(
+        androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and
+            androidx.compose.ui.test.hasAnyDescendant(hasContentDescription(VIEWER)),
+    )
+
+    private fun windowTop(): Int = compose.runOnIdle {
+        IntArray(2).also(compose.activity.window.decorView.findViewById<View>(android.R.id.content)::getLocationOnScreen)[1]
+    }
+
+    /**
+     * The clickable Copy image item of the platform's floating toolbar. It lives in its own popup window, outside
+     * Compose semantics, so it's found among the window views; null when no such toolbar is showing.
+     */
+    private fun nativeCopyAction(): View? {
+        compose.waitForIdle()
+        return compose.runOnIdle {
+            WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { shownText(it, "Copy image") }
+                ?.let { label -> generateSequence(label) { it.parent as? View }.firstOrNull(View::isClickable) }
+        }
+    }
+
+    private fun shownText(view: View, text: String): View? = when {
+        view is TextView && view.text.toString() == text && view.isShown -> view
+        view is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { shownText(view.getChildAt(it), text) }
+        else -> null
+    }
+
+    /** The toolbar is just above or below [anchor] (screen pixels) and overlaps it sideways. */
+    private fun assertNextTo(anchor: androidx.compose.ui.geometry.Rect, item: View) {
+        val (left, top, right, bottom) = compose.runOnIdle {
+            val at = IntArray(2).also(item.rootView::getLocationOnScreen)
+            listOf(at[0], at[1], at[0] + item.rootView.width, at[1] + item.rootView.height).map(Int::toFloat)
+        }
+        System.getProperty("rtl.geometry")?.let {
+            File(it, "toolbar-anchor.txt").appendText("anchor=$anchor toolbar=[$left, $top, $right, $bottom]\n")
+        }
+        // The toolbar's popup includes a shadow margin, so allow some slack around the anchor's edge.
+        val slack = 64f
+        val above = bottom in (anchor.top - slack)..(anchor.top + slack)
+        val below = top in (anchor.bottom - slack)..(anchor.bottom + slack)
+        assertTrue(above || below, "toolbar [$top, $bottom] isn't next to $anchor")
+        assertTrue(right > anchor.left && left < anchor.right, "toolbar [$left, $right] doesn't overlap $anchor")
     }
 
     private fun clippedBytes(): ByteArray {

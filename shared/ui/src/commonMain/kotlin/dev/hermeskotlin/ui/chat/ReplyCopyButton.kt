@@ -175,7 +175,7 @@ internal fun ReplyCopyButton(
         } else {
             images.forEachIndexed { index, item ->
                 MenuRow(
-                    item.name,
+                    stringResource(Res.string.chat_copy_image_named, item.name),
                     accessibleLabel = stringResource(Res.string.chat_copy_image_numbered, index + 1, item.name),
                     icon = null,
                     onClick = {

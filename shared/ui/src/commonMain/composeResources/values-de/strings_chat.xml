@@ -666,5 +666,6 @@
     <string name="chat_copy_image">Bild kopieren</string>
     <string name="chat_copy_image_failed">Das Bild konnte nicht in die Zwischenablage kopiert werden.</string>
     <string name="chat_copy_text">Text kopieren</string>
+    <string name="chat_copy_image_named">%1$s kopieren</string>
     <string name="chat_copy_image_numbered">Bild %1$d kopieren: %2$s</string>
 </resources>

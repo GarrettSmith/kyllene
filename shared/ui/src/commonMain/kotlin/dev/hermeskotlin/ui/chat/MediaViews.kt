@@ -11,13 +11,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.onLongClick
-import com.composables.icons.lucide.Copy
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import dev.hermeskotlin.core.media.MediaType
-import dev.hermeskotlin.ui.sessions.RowContextMenu
-import dev.hermeskotlin.ui.sessions.RowMenuItem
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -215,11 +218,17 @@ internal fun ReplyImage(
     val canRetry = !canAllowWeb && selected?.loadFailed == true
     Box {
         val copy = rememberPictureCopy(selected.takeIf { canOpen }, LocalNotice.current)
+        // Read only by the long press and to move an open offer, so laying out doesn't recompose.
+        var frameBounds by remember { mutableStateOf(Rect.Zero) }
         Box(
             Modifier
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .then(gallerySize)
+                .onGloballyPositioned {
+                    frameBounds = it.boundsInWindow()
+                    copy?.follow(frameBounds)
+                }
                 .clip(shape)
                 .border(1.dp, Theme[colors][stroke], shape)
                 .background(Theme[colors][surface])
@@ -227,8 +236,9 @@ internal fun ReplyImage(
                 .combinedClickable(
                     enabled = canAllowWeb || canOpen || canRetry,
                     onLongClickLabel = copy?.label,
-                    onLongClick = copy?.open,
+                    onLongClick = copy?.let { { it.open(frameBounds) } },
                 ) {
+                    copy?.dismiss()
                     when {
                         canAllowWeb -> onAllowWebImage()
                         canOpen -> {
@@ -328,7 +338,23 @@ private fun ReplyClip(item: ReplyMedia, type: MediaType) {
     MediaCard(media, save = { load(item.source) }, failure = stringResource(Res.string.chat_media_get_failed_gateway, item.name))
 }
 
-private class PictureCopy(val label: String, val open: () -> Unit)
+/** One picture's Copy image offer, open while it has an anchor. */
+private class PictureCopy(val label: String, private val anchor: MutableState<Rect?>, private val haptics: HapticFeedback) {
+    /** Offers Copy image beside [at], in window pixels. */
+    fun open(at: Rect) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        anchor.value = at
+    }
+
+    /** Keeps an open offer beside its picture when the picture moves, as it does when the chat scrolls. */
+    fun follow(at: Rect) {
+        if (anchor.value != null && anchor.value != at) anchor.value = at
+    }
+
+    fun dismiss() {
+        anchor.value = null
+    }
+}
 
 @Composable
 private fun rememberPictureCopy(frame: PictureFrame?, notify: (String) -> Unit): PictureCopy? {
@@ -338,16 +364,31 @@ private fun rememberPictureCopy(frame: PictureFrame?, notify: (String) -> Unit):
     val haptics = LocalHapticFeedback.current
     val actions = rememberMediaActions()
     val scope = rememberCoroutineScope()
-    var open by remember(frame.image) { mutableStateOf(false) }
-    RowContextMenu(open, onDismiss = { open = false }) {
-        listOf(RowMenuItem(label, Lucide.Copy) {
-            scope.launch { actions.copyImage(bytes, name.withImageExtension(bytes))?.let { if (!actions.announce(it)) notify(it) } }
-        })
+    val anchor = remember(frame.image) { mutableStateOf<Rect?>(null) }
+    PictureCopyMenu(anchor.value, label, onDismiss = { anchor.value = null }) {
+        scope.launch { actions.copyImage(bytes, name.withImageExtension(bytes))?.let { if (!actions.announce(it)) notify(it) } }
     }
-    return PictureCopy(label) {
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        open = true
-    }
+    return remember(label, anchor, haptics) { PictureCopy(label, anchor, haptics) }
+}
+
+/**
+ * Offers Copy image for one picture while [anchor] (the picture or the press on it, in window pixels) is set. A
+ * phone shows the platform's floating toolbar there, as it does for selected text; a desktop keeps the app's own
+ * context menu at the pointer. Neither copies until [onCopy] is picked; [onDismiss] says the offer ended without it.
+ */
+@Composable
+internal expect fun PictureCopyMenu(anchor: Rect?, label: String, onDismiss: () -> Unit, onCopy: () -> Unit)
+
+/**
+ * Where a [ContentScale.Fit] picture of [picture] size shows in [area] after the viewer's zoom ([scale] about the
+ * centre) and pan ([offset]), clipped to [area]; the viewer's black bars aren't part of the picture.
+ */
+internal fun fittedPictureBounds(area: Rect, picture: Size, scale: Float, offset: Offset): Rect {
+    if (!picture.isSpecified || picture.width <= 0f || picture.height <= 0f) return area
+    val fit = minOf(area.width / picture.width, area.height / picture.height) * scale
+    val shown = Size(picture.width * fit, picture.height * fit)
+    val bounds = Rect(area.center + offset - Offset(shown.width / 2, shown.height / 2), shown).intersect(area)
+    return if (bounds.isEmpty) area else bounds
 }
 
 /** A delivered file: its name, with Save and Share. */
@@ -463,9 +504,18 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
         }
         Box(Modifier.fillMaxSize().background(Color.Black).viewerChromeInput(chrome, gallery, autoHide = gallery != null, focus = focus)) {
             val copy = rememberPictureCopy(shownPicture.takeIf { remoteHost == null && canZoom }) { notice = it }
-            val onCopy by rememberUpdatedState(copy?.open)
+            val latestCopy by rememberUpdatedState(copy)
+            // The offer stays where it opened, so it ends once a zoom or pan moves the picture under it.
+            LaunchedEffect(scale, offset) { copy?.dismiss() }
+            // Read only by the long press, so laying out doesn't recompose.
+            var area by remember { mutableStateOf(Rect.Zero) }
             val copySemantics = if (copy != null) Modifier.semantics {
-                onLongClick(copy.label) { copy.open(); true }
+                // Assistive input has no press point, so the offer sits by the picture as shown, not the black bars.
+                onLongClick(copy.label) {
+                    val picture = shownPicture?.painter?.intrinsicSize ?: Size.Unspecified
+                    copy.open(fittedPictureBounds(area, picture, scale, offset))
+                    true
+                }
             } else Modifier
             val toggle = if (gallery != null) {
                 val label = stringResource(if (chrome.visible) Res.string.chat_picture_hide_controls else Res.string.chat_picture_show_controls)
@@ -473,15 +523,21 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
             } else Modifier
             val gestures = if (gallery != null || canZoom) {
                 Modifier.pointerInput(gallery, copy != null) {
+                    // A finger-sized region round the press, so the toolbar opens clear of the finger.
+                    val reach = 24.dp.toPx()
                     detectTapGestures(
-                        onTap = if (gallery != null) ({ toggleControls() }) else null,
+                        onTap = {
+                            latestCopy?.dismiss()
+                            if (gallery != null) toggleControls()
+                        },
                         onDoubleTap = { zoomOnDoubleTap() },
-                        onLongPress = if (copy != null) ({ onCopy?.invoke() }) else null,
+                        onLongPress = if (copy != null) ({ at -> latestCopy?.open(Rect(area.topLeft + at, reach)) }) else null,
                     )
                 }
             } else Modifier
             Box(
-                Modifier.fillMaxSize().then(toggle).then(copySemantics).then(gestures),
+                Modifier.fillMaxSize().onGloballyPositioned { area = it.boundsInWindow() }
+                    .then(toggle).then(copySemantics).then(gestures),
                 contentAlignment = Alignment.Center,
             ) {
                 val painter = shownPicture?.painter
