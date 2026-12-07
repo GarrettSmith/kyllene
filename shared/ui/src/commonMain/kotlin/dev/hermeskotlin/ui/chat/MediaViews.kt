@@ -373,7 +373,8 @@ private class PictureCopy(val label: String, private val anchor: MutableState<Re
     /** Keeps an open offer beside its picture when the picture moves, as it does when the chat scrolls. */
     fun follow(at: Rect, origin: Offset) {
         anchor.value?.let { shown ->
-            anchor.value = pictureOrigin?.let { shown.translate(origin - it) } ?: at
+            val followed = pictureOrigin?.let { shown.translate(origin - it).intersect(at) } ?: at
+            if (followed.isEmpty) dismiss() else anchor.value = followed
         }
         if (pictureOrigin != null) pictureOrigin = origin
     }

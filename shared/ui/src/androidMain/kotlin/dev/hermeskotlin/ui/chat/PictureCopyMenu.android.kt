@@ -69,6 +69,8 @@ private class FloatingCopyBar(
             onDismiss()
             return
         }
+        // A reopen during a swallowed gesture still owns the existing interceptor.
+        if (touchCallback != null) return
         val previous = window?.callback ?: return
         previousCallback = previous
         touchCallback = object : Window.Callback by previous {
@@ -77,13 +79,17 @@ private class FloatingCopyBar(
                 // Activity/Dialog -> DecorView -> Compose can turn that same gesture into a click or zoom.
                 if (event.actionMasked == MotionEvent.ACTION_DOWN && mode != null) {
                     dismissingTouch = true
-                    finish()
-                    onDismiss()
                 }
                 if (!dismissingTouch) return previous.dispatchTouchEvent(event)
                 if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                     dismissingTouch = false
-                    restoreCallback()
+                    if (event.actionMasked == MotionEvent.ACTION_UP && mode != null) {
+                        finish()
+                        onDismiss()
+                    } else if (mode == null) {
+                        restoreCallback()
+                    }
+                    // A cancelled edge swipe must leave the toolbar (and its BackHandler) open.
                 }
                 return true
             }
