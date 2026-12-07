@@ -18,7 +18,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.graphics.Canvas
 import android.view.inspector.WindowInspector
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -29,6 +31,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.content.FileProvider
 import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.hermesTheme
@@ -51,6 +54,7 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
@@ -180,6 +184,152 @@ class ImageCopyTest {
         compose.waitUntil(5_000) { ShadowToast.getTextOfLatestToast() == "Couldn’t save Chart viewer.png." }
     }
 
+    @Test
+    fun copyUnderATextOnlyReplyCopiesItsTextAtOnce() {
+        val requests = showAssistantReply("Here is the answer.")
+
+        copyButton().performClick()
+        compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
+        assertEquals("Here is the answer.", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        compose.onNodeWithText("Copy text").assertDoesNotExist()
+        assertEquals(emptyList(), requests)
+    }
+
+    @Test
+    fun copyUnderAPictureOnlyReplyCopiesThePicturesOwnFileAtOnce() {
+        showAssistantReply("![Chart](/fixture/chart.png)")
+        compose.waitUntilExactlyOneExists(hasContentDescription("chart.png"), 5_000)
+
+        copyButton().performClick()
+        compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
+        assertContentEquals(png, clippedBytes())
+        compose.onNodeWithText("Copy image").assertDoesNotExist()
+    }
+
+    @Test
+    fun copyUnderTextAndAPictureAsksWhichAndCopiesOnlyThePick() {
+        showAssistantReply("Here it is.\n\n![Chart](/fixture/chart.png)")
+        compose.waitUntilExactlyOneExists(hasContentDescription("chart.png"), 5_000)
+
+        copyButton().performClick()
+        compose.onNodeWithText("Copy text").assertExists()
+        compose.onNodeWithText("Copy image").assertExists()
+        assertFalse(clipboard.hasPrimaryClip(), "opening the menu copied")
+        captureMenu("reply-copy-mixed-menu.png")
+
+        compose.onNodeWithText("Copy image").performClick()
+        compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
+        assertContentEquals(png, clippedBytes())
+
+        copyButton().performClick()
+        compose.onNodeWithText("Copy text").performClick()
+        compose.waitUntil(5_000) { clipboard.primaryClip?.getItemAt(0)?.text != null }
+        // The picture's Markdown was taken out of the text, so only the words are copied.
+        assertEquals("Here it is.", clipboard.primaryClip!!.getItemAt(0).text.toString())
+    }
+
+    @Test
+    fun copyUnderSeveralPicturesOffersEachByThumbnailAndCopiesThePickedSource() {
+        showAssistantReply("Two takes.\n\n![First](/one/chart.png)\n\n![Second](/two/chart.png)")
+        copyButton().performClick()
+        compose.onNodeWithText("Copy text").assertExists()
+        // Both pictures are called chart.png; their place in the reply (and their thumbnail) tells them apart.
+        compose.onNodeWithText("Copy image 1: chart.png").assertExists()
+        compose.onNodeWithText("Copy image 2: chart.png").assertExists()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(REPLY_COPY_THUMBNAIL_TAG), useUnmergedTree = true).fetchSemanticsNodes().size == 2 }
+        assertFalse(clipboard.hasPrimaryClip(), "opening the menu copied")
+        captureMenu("reply-copy-several-menu.png")
+
+        compose.onNodeWithText("Copy image 2: chart.png").performClick()
+        compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
+        assertContentEquals(secondPng, clippedBytes())
+    }
+
+    @Test
+    fun aBlockedWebPictureIsNotFetchedForTheMenuAndCopyingItAsksFirst() {
+        var opened: ViewerImage? = null
+        val requests = showAssistantReply("Look.\n\n![Pic](https://pictures.example/pic.png)") { opened = it }
+        compose.onNodeWithText("Picture from pictures.example").assertExists()
+
+        copyButton().performClick()
+        compose.onNodeWithText("Copy image").assertExists()
+        compose.waitForIdle()
+        assertEquals(emptyList(), requests, "the menu fetched a picture the user hasn't allowed")
+
+        compose.onNodeWithText("Copy image").performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList(), requests, "copying fetched a picture the user hasn't allowed")
+        assertFalse(clipboard.hasPrimaryClip())
+        // It opens the picture where the user can allow it, the reply's own consent.
+        val gallery = assertNotNull(opened?.gallery)
+        assertEquals(WEB_PICTURE, opened?.source)
+        assertEquals(WEB_PICTURE, gallery.selected.source)
+        assertFalse(gallery.canLoad(gallery.selected))
+
+        // Allowed in the reply, it copies from the same state.
+        compose.onNodeWithText("Picture from pictures.example").performClick()
+        copyButton().performClick()
+        compose.onNodeWithText("Copy image").performClick()
+        compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
+        assertContentEquals(png, clippedBytes())
+    }
+
+    @Test
+    fun openingASeveralPictureMenuDoesNotFetchABlockedWebThumbnail() {
+        val requests = showAssistantReply("Two pictures.\n\n![Local](/fixture/chart.png)\n\n![Web]($WEB_PICTURE)")
+        copyButton().performClick()
+        compose.onNodeWithText("Copy image 1: chart.png").assertExists()
+        compose.onNodeWithText("Copy image 2: pic.png").assertExists()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag(REPLY_COPY_THUMBNAIL_TAG), useUnmergedTree = true).fetchSemanticsNodes().size == 2
+        }
+        compose.waitForIdle()
+        assertFalse(WEB_PICTURE in requests, "the menu thumbnail fetched a blocked web picture")
+        assertFalse(clipboard.hasPrimaryClip())
+    }
+
+    @Test
+    fun aStreamingReplyHasNoCopy() {
+        showAssistantReply("Here it is.\n\n![Chart](/fixture/chart.png)", streaming = true)
+        compose.waitForIdle()
+        compose.onNode(copyMatcher).assertDoesNotExist()
+    }
+
+    private val secondPng: ByteArray = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888)
+        .apply { eraseColor(android.graphics.Color.BLUE) }
+        .let { bitmap -> ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray() }
+
+    private val copyMatcher = hasContentDescription("Copy") and hasClickAction()
+
+    private fun copyButton() = compose.onNode(copyMatcher)
+
+    /** Shows a finished reply as the chat does; returns the sources asked of the loader. */
+    private fun showAssistantReply(
+        text: String,
+        streaming: Boolean = false,
+        onOpen: (ViewerImage) -> Unit = {},
+    ): List<String> {
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val bytes = mapOf("/fixture/chart.png" to png, "/one/chart.png" to png, "/two/chart.png" to secondPng, WEB_PICTURE to png)
+        compose.setContent {
+            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                CompositionLocalProvider(
+                    LocalMediaLoader provides { source -> requests += source; bytes[source] },
+                    LocalOpenImage provides onOpen,
+                ) {
+                    AssistantReply(
+                        ChatMessage.Assistant(key = "reply", text = text, streaming = streaming),
+                        onBranch = null,
+                        onRegenerate = null,
+                        last = true,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        return requests
+    }
+
     private fun captureMenu(name: String) {
         System.getProperty("rtl.geometry")?.let { directory ->
             val file = File(directory, name).apply { parentFile!!.mkdirs() }
@@ -224,6 +374,7 @@ class ImageCopyTest {
     private companion object {
         const val PREVIEW = "Chart preview"
         const val VIEWER = "Chart viewer"
+        const val WEB_PICTURE = "https://pictures.example/pic.png"
     }
 }
 

@@ -648,4 +648,6 @@
     <string name="chat_usage_subscription_account">账户 %1$s</string>
     <string name="chat_copy_image">复制图片</string>
     <string name="chat_copy_image_failed">无法将图片复制到剪贴板。</string>
+    <string name="chat_copy_text">复制文字</string>
+    <string name="chat_copy_image_numbered">复制图片 %1$d：%2$s</string>
 </resources>

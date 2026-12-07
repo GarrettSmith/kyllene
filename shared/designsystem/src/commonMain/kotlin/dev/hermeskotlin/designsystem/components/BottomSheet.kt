@@ -410,6 +410,8 @@ fun MenuRow(
     enabled: Boolean = true,
     destructive: Boolean = false,
     keys: String? = null,
+    /** Drawn in the icon's place, for a row that shows what it acts on (a picture's thumbnail). */
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val tint = when {
         !enabled -> Theme[colors][textTertiary]
@@ -445,7 +447,8 @@ fun MenuRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val iconTint = if (destructive || !enabled) tint else Theme[colors][textSecondary]
-            if (icon != null) UnstyledIcon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+            if (leading != null) leading()
+            else if (icon != null) UnstyledIcon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
             else Spacer(Modifier.size(16.dp))
             Text(
                 text,

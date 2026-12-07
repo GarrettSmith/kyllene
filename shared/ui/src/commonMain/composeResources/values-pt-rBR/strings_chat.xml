@@ -665,4 +665,6 @@
     <string name="chat_usage_subscription_account">Conta %1$s</string>
     <string name="chat_copy_image">Copiar imagem</string>
     <string name="chat_copy_image_failed">Não foi possível copiar a imagem para a área de transferência.</string>
+    <string name="chat_copy_text">Copiar texto</string>
+    <string name="chat_copy_image_numbered">Copiar imagem %1$d: %2$s</string>
 </resources>

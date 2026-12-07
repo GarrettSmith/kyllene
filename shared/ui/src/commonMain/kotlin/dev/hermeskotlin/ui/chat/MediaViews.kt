@@ -665,7 +665,7 @@ private fun rememberAttachmentPicture(bytes: ByteArray, maxEdge: Int): Attachmen
 internal expect fun rememberGifPicture(bytes: ByteArray, maxEdge: Int): AttachmentPicture?
 
 /** History and replies don't always carry an extension ("Image"); sniff one so other apps open the file. */
-private fun String.withImageExtension(bytes: ByteArray): String {
+internal fun String.withImageExtension(bytes: ByteArray): String {
     if ('.' in this) return this
     val ext = when {
         bytes.size > 3 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte() -> "png"
