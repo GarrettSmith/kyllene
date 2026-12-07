@@ -82,13 +82,10 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
         val dir = File(root, java.util.UUID.randomUUID().toString())
         val copied = withContext(Dispatchers.IO) {
             try {
-                dir.mkdirs()
                 // The display name may be Markdown alt text; the provider needs a short image extension.
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                val mime = bounds.outMimeType ?: if (isTiff(bytes)) "image/tiff" else mimeTypeOf(name)
-                require(mime.startsWith("image/"))
+                val mime = clipboardImageMime(bytes) ?: return@withContext false
                 val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: error("unknown image type")
+                dir.mkdirs()
                 val file = File(dir, "image.$extension").apply { writeBytes(bytes) }
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.attachments", file)
                 // The clipboard grants the app that pastes read access to the address (the provider allows grants).
@@ -124,4 +121,17 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
         /** Copies from any picture share the folder, so one doesn't empty it while another writes. */
         val clipboardLock = Mutex()
     }
+}
+
+/** Check decodability before staging anything. The decoded pixels are never put on the clipboard. */
+private fun clipboardImageMime(bytes: ByteArray): String? {
+    if (isTiff(bytes)) return decodeTiff(bytes, maxEdge = 64)?.let { "image/tiff" }
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    val mime = options.outMimeType?.takeIf { it.startsWith("image/") } ?: return null
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
+    options.inSampleSize = Integer.highestOneBit((maxOf(options.outWidth, options.outHeight) / 64).coerceAtLeast(1))
+    options.inJustDecodeBounds = false
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.recycle() ?: return null
+    return mime
 }
