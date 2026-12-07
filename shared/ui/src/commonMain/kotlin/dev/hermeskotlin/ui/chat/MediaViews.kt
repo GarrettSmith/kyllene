@@ -7,6 +7,7 @@ import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.geometry.Rect
@@ -24,6 +26,7 @@ import dev.hermeskotlin.core.media.MediaType
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -220,6 +223,19 @@ internal fun ReplyImage(
         val copy = rememberPictureCopy(selected.takeIf { canOpen }, LocalNotice.current)
         // Read only by the long press and to move an open offer, so laying out doesn't recompose.
         var frameBounds by remember { mutableStateOf(Rect.Zero) }
+        var frameOrigin by remember { mutableStateOf(Offset.Zero) }
+        val presses = remember { MutableInteractionSource() }
+        var press by remember { mutableStateOf<Offset?>(null) }
+        val reach = with(LocalDensity.current) { 24.dp.toPx() }
+        LaunchedEffect(presses) {
+            // Use combinedClickable's own press, not a competing gesture detector (scroll and taps stay native).
+            presses.interactions.collect {
+                when (it) {
+                    is PressInteraction.Press -> press = it.pressPosition.takeIf { at -> at.isSpecified }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> press = null
+                }
+            }
+        }
         Box(
             Modifier
                 .widthIn(max = 420.dp)
@@ -227,16 +243,22 @@ internal fun ReplyImage(
                 .then(gallerySize)
                 .onGloballyPositioned {
                     frameBounds = it.boundsInWindow()
-                    copy?.follow(frameBounds)
+                    frameOrigin = it.localToWindow(Offset.Zero)
+                    copy?.follow(frameBounds, frameOrigin)
                 }
                 .clip(shape)
                 .border(1.dp, Theme[colors][stroke], shape)
                 .background(Theme[colors][surface])
                 .handCursor(canAllowWeb || canOpen || canRetry)
                 .combinedClickable(
+                    interactionSource = presses,
+                    indication = LocalIndication.current,
                     enabled = canAllowWeb || canOpen || canRetry,
                     onLongClickLabel = copy?.label,
-                    onLongClick = copy?.let { { it.open(frameBounds) } },
+                    onLongClick = copy?.let { {
+                        val at = press
+                        it.open(at?.let { Rect(frameOrigin + it, reach) } ?: frameBounds, frameOrigin.takeIf { at != null })
+                    } },
                 ) {
                     copy?.dismiss()
                     when {
@@ -340,15 +362,20 @@ private fun ReplyClip(item: ReplyMedia, type: MediaType) {
 
 /** One picture's Copy image offer, open while it has an anchor. */
 private class PictureCopy(val label: String, private val anchor: MutableState<Rect?>, private val haptics: HapticFeedback) {
+    private var pictureOrigin: Offset? = null
     /** Offers Copy image beside [at], in window pixels. */
-    fun open(at: Rect) {
+    fun open(at: Rect, origin: Offset? = null) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        pictureOrigin = origin
         anchor.value = at
     }
 
     /** Keeps an open offer beside its picture when the picture moves, as it does when the chat scrolls. */
-    fun follow(at: Rect) {
-        if (anchor.value != null && anchor.value != at) anchor.value = at
+    fun follow(at: Rect, origin: Offset) {
+        anchor.value?.let { shown ->
+            anchor.value = pictureOrigin?.let { shown.translate(origin - it) } ?: at
+        }
+        if (pictureOrigin != null) pictureOrigin = origin
     }
 
     fun dismiss() {

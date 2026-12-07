@@ -26,6 +26,17 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsActions
@@ -97,6 +108,297 @@ class ImageCopyTest {
         .let { bitmap -> ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray() }
 
     @Test
+    fun outsideNativeToolbarTapIsSwallowedBeforeInlineClickAndNextTapStillOpens() {
+        showReply()
+        compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
+        val image = compose.onNodeWithContentDescription(PREVIEW)
+        val window = compose.activity.window
+        val activity = window.callback
+        val delivered = mutableListOf<Int>()
+        val traced = object : android.view.Window.Callback by activity {
+            override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+                delivered += event.actionMasked
+                return activity.dispatchTouchEvent(event)
+            }
+        }
+        compose.runOnIdle { window.callback = traced }
+        image.performTouchInput { longClick() }
+        assertNotNull(nativeCopyAction())
+        val bounds = image.fetchSemanticsNode().boundsInRoot
+        dispatchTap(window, bounds.center.x, bounds.center.y + windowTop())
+        assertNull(nativeCopyAction(), "outside tap did not dismiss native toolbar")
+        assertEquals(emptyList(), delivered, "dismissal reached Activity/Compose")
+        assertTrue(window.callback === traced, "original window callback was not restored")
+        compose.onNodeWithContentDescription(VIEWER).assertDoesNotExist()
+        assertFalse(clipboard.hasPrimaryClip())
+        dispatchTap(window, bounds.center.x, bounds.center.y + windowTop())
+        assertEquals(listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP), delivered)
+        compose.onNodeWithContentDescription(VIEWER).assertExists()
+    }
+
+    private fun dispatchTap(window: android.view.Window, x: Float, y: Float) = dispatchTap(window.decorView, x, y)
+
+    private fun dispatchTap(root: View, x: Float, y: Float) {
+        compose.runOnIdle {
+            val now = android.os.SystemClock.uptimeMillis()
+            listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP).forEachIndexed { i, action ->
+                android.view.MotionEvent.obtain(now, now + i * 20, action, x, y, 0).also {
+                    root.dispatchTouchEvent(it)
+                    it.recycle()
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun dismissalOwnsTheWholeGestureAcrossRecompositionAndCancelRestoresDispatch() {
+        showReply()
+        compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
+        val image = compose.onNodeWithContentDescription(PREVIEW)
+        val window = compose.activity.window
+        val original = window.callback
+        val bounds = image.fetchSemanticsNode().boundsInRoot.translate(0f, windowTop().toFloat())
+        for (terminal in listOf(android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL)) {
+            image.performTouchInput { longClick() }
+            assertNotNull(nativeCopyAction())
+            val down = android.os.SystemClock.uptimeMillis()
+            fun send(action: Int) {
+                compose.runOnIdle {
+                    android.view.MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, bounds.center.x, bounds.center.y, 0).also {
+                        window.decorView.dispatchTouchEvent(it)
+                        it.recycle()
+                    }
+                }
+                compose.waitForIdle()
+            }
+            send(android.view.MotionEvent.ACTION_DOWN)
+            assertNull(nativeCopyAction())
+            assertTrue(window.callback !== original, "callback restored before gesture ended")
+            send(android.view.MotionEvent.ACTION_MOVE)
+            send(terminal)
+            assertTrue(window.callback === original, "callback not restored at gesture end")
+            compose.onNodeWithContentDescription(VIEWER).assertDoesNotExist()
+        }
+        dispatchTap(window, bounds.center.x, bounds.center.y)
+        compose.onNodeWithContentDescription(VIEWER).assertExists()
+    }
+
+    @Test
+    fun viewerBackDismissesOnlyTheToolbarAndRestoresWindowCallback() {
+        showReply()
+        compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
+        compose.onNodeWithContentDescription(PREVIEW).performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription(VIEWER), 5_000)
+        val window = viewerWindow()
+        val original = window.callback
+        compose.onNodeWithContentDescription(VIEWER).performTouchInput { longClick() }
+        assertNotNull(nativeCopyAction())
+        compose.runOnIdle {
+            val decor = window.decorView
+            decor.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+            decor.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK))
+        }
+        assertNull(nativeCopyAction())
+        assertTrue(window.callback === original)
+        compose.onNodeWithContentDescription(VIEWER).assertExists()
+        assertFalse(clipboard.hasPrimaryClip())
+    }
+
+    @Test
+    fun outsideTapElsewhereDoesNotCopyAndNextTapWorks() {
+        showAssistantReply("Words.\n\n![Chart](/fixture/chart.png)")
+        compose.waitUntilExactlyOneExists(hasContentDescription("chart.png"), 5_000)
+        compose.onNodeWithContentDescription("chart.png").performTouchInput { longClick() }
+        assertNotNull(nativeCopyAction())
+        val bounds = copyButton().fetchSemanticsNode().boundsInRoot
+        dispatchTap(compose.activity.window, bounds.center.x, bounds.center.y + windowTop())
+        assertNull(nativeCopyAction())
+        compose.onNodeWithText("Copy text").assertDoesNotExist()
+        assertFalse(clipboard.hasPrimaryClip())
+        dispatchTap(compose.activity.window, bounds.center.x, bounds.center.y + windowTop())
+        compose.onNodeWithText("Copy text").assertExists()
+    }
+
+    @Test
+    fun viewerOutsideTapDoesNotCloseAndNextTapWorks() {
+        showReply()
+        compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
+        compose.onNodeWithContentDescription(PREVIEW).performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription(VIEWER), 5_000)
+        compose.onNodeWithContentDescription(VIEWER).performTouchInput { longClick() }
+        assertNotNull(nativeCopyAction())
+        val window = viewerWindow()
+        val originalCallback = window.callback
+        val close = compose.onNodeWithContentDescription("Close").fetchSemanticsNode().boundsInRoot.center
+        dispatchTap(window, close.x, close.y)
+        assertNull(nativeCopyAction())
+        assertTrue(window.callback !== originalCallback, "dismissal interceptor was not removed")
+        compose.onNodeWithContentDescription(VIEWER).assertExists()
+        assertFalse(clipboard.hasPrimaryClip())
+        dispatchTap(window, close.x, close.y)
+        compose.onNodeWithContentDescription(VIEWER).assertDoesNotExist()
+    }
+
+    private fun viewerWindow(): android.view.Window = compose.runOnIdle {
+        WindowInspector.getGlobalWindowViews().asSequence()
+            .flatMap { root -> descendants(root) }
+            .filterIsInstance<androidx.compose.ui.window.DialogWindowProvider>().first().window
+    }
+
+    private fun tapNativeCopy(copy: View) {
+        val at = compose.runOnIdle {
+            val item = IntArray(2).also(copy::getLocationOnScreen)
+            val root = IntArray(2).also(copy.rootView::getLocationOnScreen)
+            androidx.compose.ui.geometry.Offset(item[0] - root[0] + copy.width / 2f, item[1] - root[1] + copy.height / 2f)
+        }
+        dispatchTap(copy.rootView, at.x, at.y)
+    }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))
+    }
+
+    @Test
+    fun inlineNativeToolbarAnchorsAtOffCenterPressAndAccessibilityFallsBackToImage() {
+        showReply()
+        compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
+        val image = compose.onNodeWithContentDescription(PREVIEW)
+        val bounds = image.fetchSemanticsNode().boundsInRoot.translate(0f, windowTop().toFloat())
+        val press = androidx.compose.ui.geometry.Offset(60f, 54f)
+        image.performTouchInput { longClick(press) }
+        assertNextTo(androidx.compose.ui.geometry.Rect(bounds.topLeft + press, 24f), assertNotNull(nativeCopyAction()))
+        captureMenu("inline-off-center.png")
+        dispatchTap(compose.activity.window, bounds.center.x, bounds.center.y)
+        image.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        assertNextTo(bounds, assertNotNull(nativeCopyAction()))
+        captureMenu("inline-accessibility.png")
+    }
+
+    @Test
+    fun partiallyClippedInlineImageUsesItsUnclippedPressOriginAndFollowsScroll() {
+        val scroll = ScrollState(0)
+        val portrait = Bitmap.createBitmap(1200, 2000, Bitmap.Config.ARGB_8888)
+            .apply { eraseColor(android.graphics.Color.BLUE) }
+            .let { bitmap -> ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray() }
+        compose.setContent {
+            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                CompositionLocalProvider(LocalMediaLoader provides { portrait }) {
+                    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+                        ReplyMediaList(listOf(ReplyMedia("/fixture/portrait.png", PREVIEW, isImage = true)))
+                        Box(Modifier.height(1200.dp))
+                    }
+                }
+            }
+        }
+        compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
+        val image = compose.onNodeWithContentDescription(PREVIEW)
+        compose.runOnIdle { kotlinx.coroutines.runBlocking { scroll.scrollTo(300) } }
+        val bounds = image.fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.height < 200f, "fixture image was not clipped")
+        val press = androidx.compose.ui.geometry.Offset(60f, 60f)
+        image.performTouchInput { longClick(press) }
+        val point = bounds.topLeft + press + androidx.compose.ui.geometry.Offset(0f, windowTop().toFloat())
+        val copy = assertNotNull(nativeCopyAction())
+        assertNextTo(androidx.compose.ui.geometry.Rect(point, 24f), copy)
+        captureMenu("inline-clipped-press.png")
+        val before = compose.runOnIdle { IntArray(2).also(copy.rootView::getLocationOnScreen)[1] }
+        compose.runOnIdle { kotlinx.coroutines.runBlocking { scroll.scrollTo(320) } }
+        compose.waitForIdle()
+        val after = compose.runOnIdle { IntArray(2).also(copy.rootView::getLocationOnScreen)[1] }
+        assertEquals(before - 20, after, "touch anchor did not follow the unclipped image origin")
+        captureMenu("inline-clipped-follow.png")
+    }
+
+    @Test
+    fun chatStillScrollsAfterDismissingTheNativeToolbar() {
+        val scroll = ScrollState(0)
+        var opened = false
+        compose.setContent {
+            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                CompositionLocalProvider(
+                    LocalMediaLoader provides { png },
+                    LocalOpenImage provides { opened = true },
+                ) {
+                    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+                        AssistantReply(
+                            ChatMessage.Assistant(key = "reply", text = "![Chart](/fixture/chart.png)"),
+                            onBranch = null, onRegenerate = null, last = true,
+                        )
+                        Box(Modifier.height(1200.dp))
+                    }
+                }
+            }
+        }
+        compose.waitUntilExactlyOneExists(hasContentDescription("chart.png"), 5_000)
+        val image = compose.onNodeWithContentDescription("chart.png")
+        image.performTouchInput { longClick() }
+        assertNotNull(nativeCopyAction())
+        val bounds = image.fetchSemanticsNode().boundsInRoot
+        dispatchTap(compose.activity.window, bounds.center.x, bounds.center.y + windowTop())
+        assertNull(nativeCopyAction())
+        image.performTouchInput { swipeUp() }
+        assertTrue(scroll.value > 0, "fresh swipe did not scroll")
+        assertFalse(opened, "swipe opened the viewer")
+        assertFalse(clipboard.hasPrimaryClip())
+    }
+
+    @Test
+    fun viewerSameImageDismissalDoesNotBecomeATapAndFreshDoubleTapAndPinchStillZoom() {
+        showReply()
+        compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
+        compose.onNodeWithContentDescription(PREVIEW).performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription(VIEWER), 5_000)
+        val window = viewerWindow()
+        val original = window.callback
+        val image = compose.onNodeWithContentDescription(VIEWER)
+        image.performTouchInput { longClick(androidx.compose.ui.geometry.Offset(60f, 300f)) }
+        assertNotNull(nativeCopyAction())
+        dispatchTap(window, 180f, 360f)
+        assertNull(nativeCopyAction())
+        assertTrue(window.callback === original)
+        assertEquals(android.graphics.Color.BLACK, viewerPixel(window, 180, 220))
+        // A swallowed dismissal must not become the first half of a double-tap.
+        dispatchTap(window, 180f, 360f)
+        compose.mainClock.advanceTimeBy(80)
+        assertEquals(android.graphics.Color.BLACK, viewerPixel(window, 180, 220))
+        compose.mainClock.advanceTimeBy(500)
+        image.performTouchInput { doubleClick() }
+        compose.waitForIdle()
+        assertEquals(android.graphics.Color.RED, viewerPixel(window, 180, 220), "fresh double-tap did not zoom")
+        captureMenu("viewer-double-tap-after-dismiss.png")
+        image.performTouchInput { doubleClick() }
+        assertEquals(android.graphics.Color.BLACK, viewerPixel(window, 180, 220), "double-tap did not reset")
+        image.performTouchInput {
+            pinch(
+                androidx.compose.ui.geometry.Offset(90f, 360f), androidx.compose.ui.geometry.Offset(270f, 360f),
+                androidx.compose.ui.geometry.Offset(30f, 360f), androidx.compose.ui.geometry.Offset(330f, 360f),
+            )
+        }
+        assertEquals(android.graphics.Color.RED, viewerPixel(window, 180, 220), "pinch did not zoom")
+    }
+
+    private fun viewerPixel(window: android.view.Window, x: Int, y: Int): Int = compose.runOnIdle {
+        val root = window.decorView
+        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        bitmap.getPixel(x, y).also { bitmap.recycle() }
+    }
+
+    @Test
+    fun viewerNativeToolbarAnchorsAtOffCenterPress() {
+        showReply()
+        compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
+        compose.onNodeWithContentDescription(PREVIEW).performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription(VIEWER), 5_000)
+        val press = androidx.compose.ui.geometry.Offset(60f, 300f)
+        compose.onNodeWithContentDescription(VIEWER).performTouchInput { longClick(press) }
+        assertNextTo(androidx.compose.ui.geometry.Rect(press, 24f), assertNotNull(nativeCopyAction()))
+        captureMenu("viewer-off-center.png")
+    }
+
+    @Test
     fun aLongPressOnAReplyPictureOpensItsMenuAndOnlyCopyFillsTheClipboard() {
         showReply()
         compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
@@ -109,7 +411,7 @@ class ImageCopyTest {
         // The long press didn't also open the viewer.
         compose.onNodeWithContentDescription(VIEWER).assertDoesNotExist()
 
-        compose.runOnIdle { copy.performClick() }
+        tapNativeCopy(copy)
         compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
         assertContentEquals(png, clippedBytes())
         assertNull(nativeCopyAction(), "the toolbar stayed after Copy")
@@ -129,8 +431,8 @@ class ImageCopyTest {
         val copy = assertNotNull(nativeCopyAction(), "no floating Copy image toolbar")
         compose.waitForIdle()
         val opened = image.fetchSemanticsNode().boundsInRoot
-        // The toolbar sits beside the picture it copies.
-        assertNextTo(before.translate(0f, windowTop().toFloat()), copy)
+        // Touch anchors by the press; assistive activation below still uses the picture bounds.
+        assertNextTo(androidx.compose.ui.geometry.Rect(before.center + androidx.compose.ui.geometry.Offset(0f, windowTop().toFloat()), 24f), copy)
         captureMenu("inline-open.png")
         // The floating toolbar takes no focus, so Back reaches the activity; it ends the toolbar without copying.
         compose.runOnIdle {
@@ -160,7 +462,7 @@ class ImageCopyTest {
         assertFalse(clipboard.hasPrimaryClip(), "a long press alone copied")
         captureMenu("viewer-copy-image-menu.png")
 
-        compose.runOnIdle { copy.performClick() }
+        tapNativeCopy(copy)
         compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
         assertContentEquals(png, clippedBytes())
         assertNull(nativeCopyAction(), "the toolbar stayed after Copy")
@@ -448,7 +750,7 @@ class ImageCopyTest {
             listOf(at[0], at[1], at[0] + item.rootView.width, at[1] + item.rootView.height).map(Int::toFloat)
         }
         System.getProperty("rtl.geometry")?.let {
-            File(it, "toolbar-anchor.txt").appendText("anchor=$anchor toolbar=[$left, $top, $right, $bottom]\n")
+            File(it, "toolbar-anchor.txt").apply { parentFile!!.mkdirs() }.appendText("anchor=$anchor toolbar=[$left, $top, $right, $bottom]\n")
         }
         // The toolbar's popup includes a shadow margin, so allow some slack around the anchor's edge.
         val slack = 64f
