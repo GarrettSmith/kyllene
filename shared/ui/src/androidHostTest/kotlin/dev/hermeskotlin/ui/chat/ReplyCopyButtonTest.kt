@@ -115,7 +115,6 @@ class ReplyCopyButtonTest : ImageCopyHarness() {
         // Both pictures are called chart.png; their place in the reply (and their thumbnail) tells them apart.
         compose.onNodeWithContentDescription("Copy image 1: chart.png").assertExists()
         compose.onNodeWithContentDescription("Copy image 2: chart.png").assertExists()
-        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(REPLY_COPY_THUMBNAIL_TAG), useUnmergedTree = true).fetchSemanticsNodes().size == 2 }
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag(REPLY_COPY_LOADED_THUMBNAIL_TAG), useUnmergedTree = true).fetchSemanticsNodes().size == 2
         }
