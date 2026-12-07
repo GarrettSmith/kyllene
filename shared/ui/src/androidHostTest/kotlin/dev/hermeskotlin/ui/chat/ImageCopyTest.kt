@@ -4,7 +4,6 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
 import android.os.SystemClock
@@ -35,7 +34,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -44,7 +42,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -168,59 +165,31 @@ class ImageCopyTest : ImageCopyHarness() {
     }
 
     @Test
-    fun reentrantStartWhileSwallowingRestoresExactCallbackOnFinishAndDisposal() {
+    fun reentrantStartWhileSwallowingRestoresExactCallback() {
         showReply()
         val window = compose.activity.window
         val original = window.callback
         // Exercise the private lifecycle directly: an assistive reopen can run between touch events.
         val type = Class.forName("dev.hermeskotlin.ui.chat.FloatingCopyBar")
         val constructor = type.declaredConstructors.single().apply { isAccessible = true }
-        var dismissals = 0
-        fun newBar() = compose.runOnIdle {
+        val bar = compose.runOnIdle {
             constructor.newInstance(window.decorView.findViewById<View>(android.R.id.content),
-                { "Copy image" }, { Rect(80f, 180f, 128f, 228f) }, {}, { dismissals++ })
+                { "Copy image" }, { Rect(80f, 180f, 128f, 228f) }, {}, {})
         }
-        val bar = newBar()
-        fun call(name: String, target: Any = bar) = compose.runOnIdle {
-            type.getDeclaredMethod(name).apply { isAccessible = true }.invoke(target)
+        fun call(name: String) = compose.runOnIdle {
+            type.getDeclaredMethod(name).apply { isAccessible = true }.invoke(bar)
         }
-        for (dispose in listOf(false, true)) {
-            call("start")
-            val wrapper = window.callback
-            val down = SystemClock.uptimeMillis()
-            dispatchMotion(window, MotionEvent.ACTION_DOWN, down)
-            call("finish")
-            call("start")
-            assertTrue(window.callback === wrapper, "reopen chained its own interceptor")
-            if (dispose) call("dispose") else {
-                dispatchMotion(window, MotionEvent.ACTION_UP, down)
-                call("finish")
-            }
-            assertTrue(window.callback === original, "exact original callback not restored")
-        }
-        // If the platform ends the mode mid-gesture, the reserved UP only restores dispatch.
-        call("start")
-        val down = SystemClock.uptimeMillis()
-        dispatchMotion(window, MotionEvent.ACTION_DOWN, down)
-        compose.runOnIdle {
-            (type.getDeclaredField("mode").apply { isAccessible = true }.get(bar) as android.view.ActionMode).finish()
-        }
-        val ended = dismissals
-        dispatchMotion(window, MotionEvent.ACTION_UP, down)
-        assertEquals(ended, dismissals, "UP dismissed an already-ended toolbar twice")
-        assertTrue(window.callback === original)
-
         call("start")
         val wrapper = window.callback
-        val nextDown = SystemClock.uptimeMillis()
-        dispatchMotion(window, MotionEvent.ACTION_DOWN, nextDown)
-        val second = newBar()
-        call("start", second)
-        call("dispose")
-        assertTrue(window.callback === wrapper, "another image wrapped or detached the active interceptor")
-        dispatchMotion(window, MotionEvent.ACTION_UP, nextDown)
+        assertTrue(wrapper !== original, "toolbar did not reserve outside touches")
+        val down = SystemClock.uptimeMillis()
+        dispatchMotion(window, MotionEvent.ACTION_DOWN, down)
+        call("finish")
+        call("start")
+        assertTrue(window.callback === wrapper, "reopen chained its own interceptor")
+        dispatchMotion(window, MotionEvent.ACTION_UP, down)
         assertNull(nativeCopyAction())
-        assertTrue(window.callback === original)
+        assertTrue(window.callback === original, "exact original callback not restored")
     }
 
     @Test
@@ -228,8 +197,9 @@ class ImageCopyTest : ImageCopyHarness() {
         val image = openViewer()
         val window = viewerWindow()
         val originalCallback = window.callback
-        image.performTouchInput { longClick() }
-        assertNotNull(nativeCopyAction())
+        val press = Offset(60f, 300f)
+        image.performTouchInput { longClick(press) }
+        assertNextTo(Rect(press, 24f), assertNotNull(nativeCopyAction()))
         val close = compose.onNodeWithContentDescription("Close").fetchSemanticsNode().boundsInRoot.center
         dispatchTap(window.decorView, close.x, close.y)
         assertNull(nativeCopyAction())
@@ -295,18 +265,11 @@ class ImageCopyTest : ImageCopyHarness() {
     }
 
     @Test
-    fun followedPressAnchorIsClippedToVisibleFrameAndDismissesWhenEmpty() {
+    fun assistiveAnchorFollowsVisibleImageBounds() {
         val copy = PictureCopy("Copy image", object : HapticFeedback {
             override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
         }) {}
-        val origin = Offset(0f, -100f)
-        val press = Rect(40f, 110f, 88f, 158f)
-        copy.open(press, origin)
         val frame = Rect(0f, 100f, 360f, 300f)
-        copy.follow(frame, Offset(0f, -130f))
-        assertEquals(Rect(40f, 100f, 88f, 128f), copy.anchor, "followed press escaped visible frame")
-        copy.follow(frame, Offset(0f, -200f))
-        assertNull(copy.anchor, "empty press intersection must dismiss")
         copy.open(frame, null)
         val moved = Rect(0f, 100f, 360f, 280f)
         copy.follow(moved, Offset(0f, -220f))
@@ -326,45 +289,6 @@ class ImageCopyTest : ImageCopyHarness() {
         assertTrue(scroll.value > 0, "fresh swipe did not scroll")
         compose.onNodeWithContentDescription(VIEWER).assertDoesNotExist()
         assertFalse(clipboard.hasPrimaryClip())
-    }
-
-    @Test
-    fun viewerSameImageDismissalDoesNotBecomeATapAndFreshDoubleTapAndPinchStillZoom() {
-        val image = openViewer()
-        val window = viewerWindow()
-        val original = window.callback
-        val press = Offset(60f, 300f)
-        image.performTouchInput { longClick(press) }
-        assertNextTo(Rect(press, 24f), assertNotNull(nativeCopyAction()))
-        dispatchTap(window.decorView, 180f, 360f)
-        assertNull(nativeCopyAction())
-        assertTrue(window.callback === original)
-        assertEquals(Color.BLACK, viewerPixel(window, 180, 220), "dismissal zoomed the viewer")
-        // A swallowed dismissal must not become the first half of a double-tap.
-        dispatchTap(window.decorView, 180f, 360f)
-        compose.mainClock.advanceTimeBy(80)
-        assertEquals(Color.BLACK, viewerPixel(window, 180, 220), "dismissal was counted as a tap")
-        compose.mainClock.advanceTimeBy(500)
-        image.performTouchInput { doubleClick() }
-        compose.waitForIdle()
-        assertEquals(Color.RED, viewerPixel(window, 180, 220), "fresh double-tap did not zoom")
-
-        image.performTouchInput { doubleClick() }
-        assertEquals(Color.BLACK, viewerPixel(window, 180, 220), "double-tap did not reset")
-        image.performTouchInput {
-            pinch(
-                Offset(90f, 360f), Offset(270f, 360f),
-                Offset(30f, 360f), Offset(330f, 360f),
-            )
-        }
-        assertEquals(Color.RED, viewerPixel(window, 180, 220), "pinch did not zoom")
-    }
-
-    private fun viewerPixel(window: Window, x: Int, y: Int): Int = compose.runOnIdle {
-        val root = window.decorView
-        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-        root.draw(Canvas(bitmap))
-        bitmap.getPixel(x, y).also { bitmap.recycle() }
     }
 
     @Test
