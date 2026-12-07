@@ -496,6 +496,9 @@
     <string name="chat_copy">Copiar</string>
     <string name="chat_copy_image">Copiar imagem</string>
     <string name="chat_copy_image_failed">Não foi possível copiar a imagem para a área de transferência.</string>
+    <string name="chat_copy_text">Copiar texto</string>
+    <string name="chat_copy_image_named">Copiar %1$s</string>
+    <string name="chat_copy_image_numbered">Copiar imagem %1$d: %2$s</string>
     <string name="chat_edit">Editar</string>
     <string name="chat_edit_last_prompt">Editar o último prompt</string>
     <string name="chat_branch">Ramificar</string>

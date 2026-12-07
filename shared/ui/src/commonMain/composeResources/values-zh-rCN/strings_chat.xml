@@ -483,6 +483,9 @@
     <string name="chat_copy">复制</string>
     <string name="chat_copy_image">复制图片</string>
     <string name="chat_copy_image_failed">无法将图片复制到剪贴板。</string>
+    <string name="chat_copy_text">复制文字</string>
+    <string name="chat_copy_image_named">复制 %1$s</string>
+    <string name="chat_copy_image_numbered">复制图片 %1$d：%2$s</string>
     <string name="chat_edit">编辑</string>
     <string name="chat_edit_last_prompt">编辑上一条提示词</string>
     <string name="chat_branch">分支</string>
