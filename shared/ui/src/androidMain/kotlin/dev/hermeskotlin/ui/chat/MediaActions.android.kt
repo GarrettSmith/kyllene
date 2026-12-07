@@ -1,17 +1,24 @@
 package dev.hermeskotlin.ui.chat
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.getString
@@ -70,7 +77,51 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
         context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    override suspend fun copyImage(bytes: ByteArray, name: String): String? = clipboardLock.withLock {
+        val root = File(context.cacheDir, "$SHARE_DIR/$CLIPBOARD_DIR")
+        val dir = File(root, java.util.UUID.randomUUID().toString())
+        val copied = withContext(Dispatchers.IO) {
+            try {
+                dir.mkdirs()
+                // The display name may be Markdown alt text; the provider needs a short image extension.
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val mime = bounds.outMimeType ?: if (isTiff(bytes)) "image/tiff" else mimeTypeOf(name)
+                require(mime.startsWith("image/"))
+                val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: error("unknown image type")
+                val file = File(dir, "image.$extension").apply { writeBytes(bytes) }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.attachments", file)
+                // The clipboard grants the app that pastes read access to the address (the provider allows grants).
+                val clip = ClipData.newUri(context.contentResolver, name, uri)
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                // Keep the previous clip readable until its replacement has succeeded.
+                runCatching { root.listFiles()?.filter { it != dir }?.forEach { it.deleteRecursively() } }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                dir.deleteRecursively()
+                false
+            }
+        }
+        when {
+            !copied -> getString(Res.string.chat_copy_image_failed)
+            // Android 13 shows its own confirmation of anything put on the clipboard.
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> null
+            else -> getString(Res.string.app_copied)
+        }
+    }
+
+    override fun announceImageCopy(text: String): Boolean {
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        return true
+    }
+
     private companion object {
         const val SHARE_DIR = "shared"
+        const val CLIPBOARD_DIR = "clipboard"
+
+        /** Copies from any picture share the folder, so one doesn't empty it while another writes. */
+        val clipboardLock = Mutex()
     }
 }

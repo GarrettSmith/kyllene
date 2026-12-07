@@ -3,6 +3,8 @@ package dev.hermeskotlin.ui.chat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import dev.hermeskotlin.ui.resources.*
@@ -12,8 +14,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
+import org.jetbrains.skia.Image
 import org.koin.core.context.GlobalContext
 import java.awt.Desktop
+import java.awt.Toolkit
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -75,7 +82,34 @@ private fun desktopMediaActions(opener: DesktopFileOpener?, scope: CoroutineScop
                 FileOpenResult.Failed, FileOpenResult.Unconfirmed -> getString(Res.string.chat_file_open_failed, name)
             }
         }
+
+        override suspend fun copyImage(bytes: ByteArray, name: String): String? {
+            val copied = withContext(Dispatchers.IO) {
+                val clip = imageClip(bytes) ?: return@withContext false
+                // Another app can hold the clipboard just then; a headless one has none.
+                runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(clip, null) }.isSuccess
+            }
+            return getString(if (copied) Res.string.app_copied else Res.string.chat_copy_image_failed)
+        }
     }
+
+/**
+ * The picture for the clipboard, decoded at its full size: a desktop clipboard carries pixels, which every app
+ * pastes, rather than the file. Null when it can't be decoded.
+ */
+internal fun imageClip(bytes: ByteArray): Transferable? {
+    val image = runCatching { Image.makeFromEncoded(bytes).use { it.toComposeImageBitmap().toAwtImage() } }.getOrNull() ?: return null
+    return object : Transferable {
+        override fun getTransferDataFlavors() = arrayOf(DataFlavor.imageFlavor)
+
+        override fun isDataFlavorSupported(flavor: DataFlavor) = flavor == DataFlavor.imageFlavor
+
+        override fun getTransferData(flavor: DataFlavor): Any {
+            if (!isDataFlavorSupported(flavor)) throw UnsupportedFlavorException(flavor)
+            return image
+        }
+    }
+}
 
 internal suspend fun openStagedFile(
     bytes: ByteArray,
