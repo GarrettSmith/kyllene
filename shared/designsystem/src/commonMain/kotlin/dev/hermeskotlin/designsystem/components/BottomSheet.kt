@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -412,6 +414,7 @@ fun MenuRow(
     keys: String? = null,
     /** Drawn in the icon's place, for a row that shows what it acts on (a picture's thumbnail). */
     leading: (@Composable () -> Unit)? = null,
+    accessibleLabel: String? = null,
 ) {
     val tint = when {
         !enabled -> Theme[colors][textTertiary]
@@ -429,6 +432,7 @@ fun MenuRow(
             .padding(horizontal = 4.dp)
             .clip(RoundedCornerShape(6.dp))
             .heightIn(min = 32.dp)
+            .semantics { if (accessibleLabel != null) contentDescription = accessibleLabel }
             .focusRequester(focus)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput

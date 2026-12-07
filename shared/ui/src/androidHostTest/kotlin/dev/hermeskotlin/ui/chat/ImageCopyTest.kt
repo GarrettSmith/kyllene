@@ -112,6 +112,34 @@ class ImageCopyTest {
     }
 
     @Test
+    fun inlineImageGeometryDoesNotChangeWhileItsMenuOpensAndDismisses() {
+        showAssistantReply("Above.\n\n![Chart](/fixture/chart.png)")
+        compose.waitUntilExactlyOneExists(hasContentDescription("chart.png"), 5_000)
+        val image = compose.onNodeWithContentDescription("chart.png")
+        compose.waitForIdle()
+        val before = image.fetchSemanticsNode().boundsInRoot
+        captureMenu("inline-before.png")
+        image.performTouchInput { longClick() }
+        compose.onNodeWithText("Copy image").assertExists()
+        compose.waitForIdle()
+        val opened = image.fetchSemanticsNode().boundsInRoot
+        captureMenu("inline-open.png")
+        // Dismiss using the native popup's back dispatch, without selecting Copy.
+        compose.runOnIdle {
+            WindowInspector.getGlobalWindowViews().last().dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+            WindowInspector.getGlobalWindowViews().last().dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Copy image").assertDoesNotExist()
+        val dismissed = image.fetchSemanticsNode().boundsInRoot
+        captureMenu("inline-dismissed.png")
+        System.getProperty("rtl.geometry")?.let { File(it, "inline-geometry.txt").writeText("before=$before\nopen=$opened\ndismissed=$dismissed\n") }
+        assertFalse(clipboard.hasPrimaryClip())
+        assertEquals(before, opened, "opening the popup moved the image")
+        assertEquals(before, dismissed, "dismissing the popup moved the image")
+    }
+
+    @Test
     fun aLongPressInTheViewerOpensItsMenuAndOnlyCopyFillsTheClipboard() {
         showReply()
         compose.waitUntilExactlyOneExists(hasContentDescription(PREVIEW), 5_000)
@@ -129,7 +157,7 @@ class ImageCopyTest {
         // The viewer stays open on its picture, and assistive input can open the same menu.
         compose.onNodeWithContentDescription(VIEWER).assertExists()
         val copiedUri = clipboard.primaryClip!!.getItemAt(0).uri
-        compose.onNodeWithContentDescription(VIEWER).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        compose.onNode(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and androidx.compose.ui.test.hasAnyDescendant(hasContentDescription(VIEWER))).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
         compose.onNodeWithText("Copy image").assertExists()
         assertEquals(copiedUri, clipboard.primaryClip!!.getItemAt(0).uri)
     }
@@ -234,13 +262,18 @@ class ImageCopyTest {
         copyButton().performClick()
         compose.onNodeWithText("Copy text").assertExists()
         // Both pictures are called chart.png; their place in the reply (and their thumbnail) tells them apart.
-        compose.onNodeWithText("Copy image 1: chart.png").assertExists()
-        compose.onNodeWithText("Copy image 2: chart.png").assertExists()
+        compose.onNodeWithContentDescription("Copy image 1: chart.png").assertExists()
+        compose.onNodeWithContentDescription("Copy image 2: chart.png").assertExists()
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(REPLY_COPY_THUMBNAIL_TAG), useUnmergedTree = true).fetchSemanticsNodes().size == 2 }
         assertFalse(clipboard.hasPrimaryClip(), "opening the menu copied")
+        assertEquals(2, compose.onAllNodes(androidx.compose.ui.test.hasText("chart.png")).fetchSemanticsNodes().size)
+        compose.onNodeWithText("Copy image 1: chart.png").assertDoesNotExist()
+        val textBounds = compose.onNodeWithText("Copy text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val imageBounds = compose.onAllNodes(androidx.compose.ui.test.hasText("chart.png"), useUnmergedTree = true).fetchSemanticsNodes()
+        imageBounds.forEach { assertEquals(textBounds.left, it.boundsInRoot.left, "menu text leading edges") }
         captureMenu("reply-copy-several-menu.png")
 
-        compose.onNodeWithText("Copy image 2: chart.png").performClick()
+        compose.onNodeWithContentDescription("Copy image 2: chart.png").performClick()
         compose.waitUntil(5_000) { clipboard.hasPrimaryClip() }
         assertContentEquals(secondPng, clippedBytes())
     }
@@ -278,8 +311,8 @@ class ImageCopyTest {
     fun openingASeveralPictureMenuDoesNotFetchABlockedWebThumbnail() {
         val requests = showAssistantReply("Two pictures.\n\n![Local](/fixture/chart.png)\n\n![Web]($WEB_PICTURE)")
         copyButton().performClick()
-        compose.onNodeWithText("Copy image 1: chart.png").assertExists()
-        compose.onNodeWithText("Copy image 2: pic.png").assertExists()
+        compose.onNodeWithContentDescription("Copy image 1: chart.png").assertExists()
+        compose.onNodeWithContentDescription("Copy image 2: pic.png").assertExists()
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag(REPLY_COPY_THUMBNAIL_TAG), useUnmergedTree = true).fetchSemanticsNodes().size == 2
         }

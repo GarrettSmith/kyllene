@@ -50,6 +50,7 @@ import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.labelledIconWidth
 import dev.hermeskotlin.designsystem.components.plainTextClipEntry
 import dev.hermeskotlin.designsystem.surface3
+import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.ui.resources.*
 import kotlinx.coroutines.CancellationException
@@ -157,7 +158,11 @@ internal fun ReplyCopyButton(
     }
     ContextMenu(menuAnchor != null, onDismiss = { menuAnchor = null }, anchor = menuAnchor) {
         if (text.isNotBlank()) {
-            MenuRow(stringResource(Res.string.chat_copy_text), Lucide.FileText, onClick = {
+            MenuRow(stringResource(Res.string.chat_copy_text), Lucide.FileText, leading = if (images.size > 1) ({
+                Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                    UnstyledIcon(Lucide.FileText, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(16.dp))
+                }
+            }) else null, onClick = {
                 menuAnchor = null
                 copyText()
             })
@@ -170,7 +175,8 @@ internal fun ReplyCopyButton(
         } else {
             images.forEachIndexed { index, item ->
                 MenuRow(
-                    stringResource(Res.string.chat_copy_image_numbered, index + 1, item.name),
+                    item.name,
+                    accessibleLabel = stringResource(Res.string.chat_copy_image_numbered, index + 1, item.name),
                     icon = null,
                     onClick = {
                         menuAnchor = null

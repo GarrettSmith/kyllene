@@ -213,57 +213,59 @@ internal fun ReplyImage(
     val canAllowWeb = consentHost != null
     val canOpen = !canAllowWeb && selected?.painter != null
     val canRetry = !canAllowWeb && selected?.loadFailed == true
-    val copy = rememberPictureCopy(selected.takeIf { canOpen }, LocalNotice.current)
-    Box(
-        Modifier
-            .widthIn(max = 420.dp)
-            .fillMaxWidth()
-            .then(gallerySize)
-            .clip(shape)
-            .border(1.dp, Theme[colors][stroke], shape)
-            .background(Theme[colors][surface])
-            .handCursor(canAllowWeb || canOpen || canRetry)
-            .combinedClickable(
-                enabled = canAllowWeb || canOpen || canRetry,
-                onLongClickLabel = copy?.label,
-                onLongClick = copy?.open,
-            ) {
-                when {
-                    canAllowWeb -> onAllowWebImage()
-                    canOpen -> {
-                        viewerGallery?.select(item)
-                        open(request)
+    Box {
+        val copy = rememberPictureCopy(selected.takeIf { canOpen }, LocalNotice.current)
+        Box(
+            Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .then(gallerySize)
+                .clip(shape)
+                .border(1.dp, Theme[colors][stroke], shape)
+                .background(Theme[colors][surface])
+                .handCursor(canAllowWeb || canOpen || canRetry)
+                .combinedClickable(
+                    enabled = canAllowWeb || canOpen || canRetry,
+                    onLongClickLabel = copy?.label,
+                    onLongClick = copy?.open,
+                ) {
+                    when {
+                        canAllowWeb -> onAllowWebImage()
+                        canOpen -> {
+                            viewerGallery?.select(item)
+                            open(request)
+                        }
+                        else -> {
+                            selected?.retry?.invoke()
+                            onRetry()
+                        }
                     }
-                    else -> {
-                        selected?.retry?.invoke()
-                        onRetry()
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            val painter = shown?.painter
+            when {
+                consentHost != null -> WebImageConsent(consentHost, onAllowWebImage, framed = false)
+                painter != null -> Image(
+                    painter = painter,
+                    contentDescription = shown.image.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = if (ratio != null) Modifier.fillMaxSize() else
+                        Modifier.fillMaxWidth().aspectRatio(pictureRatio ?: 1f).heightIn(max = 480.dp),
+                )
+                selected?.loading == false -> Row(
+                    Modifier.padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UnstyledIcon(Lucide.ImageOff, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
+                    Column {
+                        Text(stringResource(Res.string.chat_load_failed_named, item.name), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
+                        if (canRetry) Text(stringResource(if (isDesktop) Res.string.chat_retry_click else Res.string.chat_retry_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
                     }
                 }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        val painter = shown?.painter
-        when {
-            consentHost != null -> WebImageConsent(consentHost, onAllowWebImage, framed = false)
-            painter != null -> Image(
-                painter = painter,
-                contentDescription = shown.image.name,
-                contentScale = ContentScale.Fit,
-                modifier = if (ratio != null) Modifier.fillMaxSize() else
-                    Modifier.fillMaxWidth().aspectRatio(pictureRatio ?: 1f).heightIn(max = 480.dp),
-            )
-            selected?.loading == false -> Row(
-                Modifier.padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                UnstyledIcon(Lucide.ImageOff, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
-                Column {
-                    Text(stringResource(Res.string.chat_load_failed_named, item.name), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
-                    if (canRetry) Text(stringResource(if (isDesktop) Res.string.chat_retry_click else Res.string.chat_retry_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
-                }
+                else -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { Spinner() }
             }
-            else -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { Spinner() }
         }
     }
 }
