@@ -55,7 +55,7 @@ internal class PictureCopy(val label: String, private val haptics: HapticFeedbac
     fun dismiss() { anchor = null }
 
     @Composable
-    fun Menu() = PictureCopyMenu(anchor, label, ::dismiss, onCopy)
+    fun Menu() = PictureCopyMenu(anchor, stringResource(Res.string.chat_copy), ::dismiss, onCopy)
 }
 
 @Composable

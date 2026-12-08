@@ -23,7 +23,7 @@ import kotlin.math.floor
 
 /**
  * The platform's floating toolbar, the one selected text gets. Compose's `TextToolbar` only offers fixed text
- * actions (its Copy is labelled for text), so this starts the toolbar itself with the one Copy image item.
+ * actions, so this starts the toolbar itself with a Copy action for the picture.
  */
 @Composable
 internal actual fun PictureCopyMenu(anchor: Rect?, label: String, onDismiss: () -> Unit, onCopy: () -> Unit) {

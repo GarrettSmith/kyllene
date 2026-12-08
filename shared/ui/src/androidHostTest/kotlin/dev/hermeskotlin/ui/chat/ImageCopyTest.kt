@@ -74,7 +74,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowToast
 
 /**
- * A long press on a picture opens the platform's floating Copy image toolbar and leaves the clipboard alone; only Copy puts the picture's own file
+ * A long press on a picture opens the platform's floating Copy toolbar and leaves the clipboard alone; only Copy puts the picture's own file
  * (not the address, not the downscaled preview) on the clipboard.
  */
 class ImageCopyTest : ImageCopyHarness() {
@@ -174,7 +174,7 @@ class ImageCopyTest : ImageCopyHarness() {
         val constructor = type.declaredConstructors.single().apply { isAccessible = true }
         val bar = compose.runOnIdle {
             constructor.newInstance(window.decorView.findViewById<View>(android.R.id.content),
-                { "Copy image" }, { Rect(80f, 180f, 128f, 228f) }, {}, {})
+                { "Copy" }, { Rect(80f, 180f, 128f, 228f) }, {}, {})
         }
         fun call(name: String) = compose.runOnIdle {
             type.getDeclaredMethod(name).apply { isAccessible = true }.invoke(bar)
@@ -293,7 +293,9 @@ class ImageCopyTest : ImageCopyHarness() {
 
     @Test
     fun aLongPressOnAReplyPictureOpensItsMenuAndOnlyCopyFillsTheClipboard() {
-        showReply().performTouchInput { longClick() }
+        val image = showReply()
+        assertEquals("Copy image", image.fetchSemanticsNode().config[SemanticsActions.OnLongClick].label)
+        image.performTouchInput { longClick() }
         compose.onNodeWithContentDescription(VIEWER).assertDoesNotExist()
         copyFromNativeToolbar()
         assertNull(ShadowToast.getLatestToast())
@@ -333,13 +335,15 @@ class ImageCopyTest : ImageCopyHarness() {
         // The viewer stays open on its picture, and assistive input can open the same toolbar.
         image.assertExists()
         val copiedUri = clipboard.primaryClip!!.getItemAt(0).uri
-        viewerLongClickAction().performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        val longClick = viewerLongClickAction()
+        assertEquals("Copy image", longClick.fetchSemanticsNode().config[SemanticsActions.OnLongClick].label)
+        longClick.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
         assertNotNull(nativeCopyAction(), "assistive long click opened no toolbar")
         assertEquals(copiedUri, clipboard.primaryClip!!.getItemAt(0).uri)
     }
 
     private fun copyFromNativeToolbar() {
-        val copy = assertNotNull(nativeCopyAction(), "no floating Copy image toolbar")
+        val copy = assertNotNull(nativeCopyAction(), "no floating Copy toolbar")
         compose.onNodeWithText("Copy image").assertDoesNotExist()
         assertFalse(clipboard.hasPrimaryClip(), "opening the toolbar copied")
         tapNativeCopy(copy)
@@ -356,7 +360,7 @@ class ImageCopyTest : ImageCopyHarness() {
         // Assistive input has no press point, so the toolbar anchors to the picture as fitted (2000x1200 in a
         // 360x720 screen leaves 216 px of picture between black bars), not to the full-screen container.
         viewerLongClickAction().performSemanticsAction(SemanticsActions.OnLongClick) { it() }
-        val copy = assertNotNull(nativeCopyAction(), "no floating Copy image toolbar")
+        val copy = assertNotNull(nativeCopyAction(), "no floating Copy toolbar")
         assertNextTo(Rect(0f, 252f, 360f, 468f), copy)
 
         compose.onNodeWithContentDescription("Close").performClick()
@@ -496,14 +500,14 @@ abstract class ImageCopyHarness {
     }
 
     /**
-     * The clickable Copy image item of the platform's floating toolbar. It lives in its own popup window, outside
+     * The clickable Copy item of the platform's floating toolbar. It lives in its own popup window, outside
      * Compose semantics, so it's found among the window views; null when no such toolbar is showing.
      */
     protected fun nativeCopyAction(): View? {
         compose.waitForIdle()
         return compose.runOnIdle {
             val label = WindowInspector.getGlobalWindowViews().asSequence().flatMap(::descendants)
-                .filterIsInstance<TextView>().firstOrNull { it.text.toString() == "Copy image" && it.isShown }
+                .filterIsInstance<TextView>().firstOrNull { it.text.toString() == "Copy" && it.isShown }
             generateSequence<View>(label) { it.parent as? View }.firstOrNull(View::isClickable)
         }
     }
