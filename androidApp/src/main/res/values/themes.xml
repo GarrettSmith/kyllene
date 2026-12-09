@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Window theme only; all UI styling lives in the shared design system. -->
     <style name="Theme.HermesKotlin" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
-        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
     </style>
     <!-- The card slides independently of the noninteractive backdrop and edge. -->
     <style name="Theme.HeraldAssistant" parent="android:style/Theme.Panel">
