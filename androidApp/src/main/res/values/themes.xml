@@ -3,6 +3,7 @@
     <!-- Window theme only; all UI styling lives in the shared design system. -->
     <style name="Theme.HermesKotlin" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:forceDarkAllowed">false</item>
     </style>
     <!-- The card slides independently of the noninteractive backdrop and edge. -->
     <style name="Theme.HeraldAssistant" parent="android:style/Theme.Panel">
