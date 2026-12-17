@@ -1,6 +1,10 @@
 package dev.hermeskotlin.android.notify
 
+import android.graphics.Bitmap
 import android.os.Build
+import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.core.media.MediaSources
+import dev.hermeskotlin.ui.chat.replyStill
 import dev.hermeskotlin.android.phone.AndroidPhoneTools
 import dev.hermeskotlin.android.phone.ChatTargets
 import dev.hermeskotlin.android.phone.Geofences
@@ -27,13 +31,24 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.bind
 import org.koin.dsl.module
 
+/**
+ * A reply notification's still: big enough for the shade's picture, small enough (at most ~480 KB) to go to the system
+ * with the notification without nearing the binder's 1 MB limit.
+ */
+private const val PREVIEW_MAX_SIZE = 512
+private const val PREVIEW_MAX_PIXELS = 120_000
+
 val notifyModule = module {
     single { AppVisibility(androidApplication()) }
     single {
         val koin = getKoin()
+        // Only through the reply's own gateway and profile: never a web address, and never more than a capped read.
+        val loadPreview: suspend (ReplyMedia, ReplyOwner) -> Bitmap? = { media, owner ->
+            replyStill(koin.get<MediaSources>(), media, owner.gateway, owner.profile, PREVIEW_MAX_SIZE, PREVIEW_MAX_PIXELS)
+        }
         // A voice chat or a call already on, here or from the watch, has you: a question there is asked on it, and
         // one elsewhere waits as a notification, not rung over it.
-        ChatNotifications(androidContext(), get()).apply {
+        ChatNotifications(androidContext(), get(), loadPreview).apply {
             voiceOn = { koin.get<VoiceCallKeeper>().holding || koin.get<WatchRelay>().onCall }
             quietUntil = {
                 val now = LocalTime.now()

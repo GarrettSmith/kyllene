@@ -37,6 +37,16 @@ fun mediaStreamUrl(gateway: GatewayUrl, path: String, profile: String? = null): 
         profile?.takeIf { it.isNotBlank() }?.let { parameters.append("profile", it) }
     }.buildString()
 
+/**
+ * The gateway's address for a whole file through [profile]'s backend (`GET /api/fs/download`, what
+ * [MediaApi.download] asks). Pictures go this way: the stream route serves audio and video only (415 otherwise).
+ */
+fun mediaDownloadUrl(gateway: GatewayUrl, path: String, profile: String? = null): String =
+    URLBuilder(gateway.resolve("api/fs/download")).apply {
+        parameters.append("path", path)
+        profile?.takeIf { it.isNotBlank() }?.let { parameters.append("profile", it) }
+    }.buildString()
+
 /** How to play a gateway file, from what its stream route answered. */
 sealed interface StreamPlan {
     /** The route serves it: play from [mediaStreamUrl]. */
@@ -85,8 +95,9 @@ fun mediaRequestHeaders(session: WebSession): Map<String, String> = buildMap {
 /** Where a player gets a file's bytes from, once worked out. */
 sealed interface PlaySource {
     /**
-     * The gateway's stream route ([mediaStreamUrl]), asked with [headers] ([mediaRequestHeaders]) and to no other
-     * host. They carry the sign-in, so they never show in a log line.
+     * The gateway's stream route ([mediaStreamUrl]), or for a picture preview its download route ([mediaDownloadUrl]),
+     * asked with [headers] ([mediaRequestHeaders]) and to no other host. They carry the sign-in, so they never show in
+     * a log line.
      */
     class Gateway(val url: String, val headers: Map<String, String>) : PlaySource {
         override fun toString() = "Gateway($url)"
@@ -115,10 +126,20 @@ class MediaSources(private val media: MediaApi, private val signIn: suspend (Str
 
     /** Automatic previews never contact third-party URLs or fall back to downloading a whole file. */
     suspend fun thumbnail(source: String, gateway: GatewayUrl?, profile: String?): PlaySource =
+        preview(source, gateway) { at, path -> mediaStreamUrl(at, path, profile) }
+
+    /**
+     * A gateway picture's preview, from [mediaDownloadUrl]: the reader must cap what it takes, as that route has
+     * no cap of its own. The same rules as [thumbnail]: the chat's own gateway only, never a web or `data:` address.
+     */
+    suspend fun pictureThumbnail(source: String, gateway: GatewayUrl?, profile: String?): PlaySource =
+        preview(source, gateway) { at, path -> mediaDownloadUrl(at, path, profile) }
+
+    private suspend fun preview(source: String, gateway: GatewayUrl?, address: (GatewayUrl, String) -> String): PlaySource =
         if (gateway == null || source.contains(":") && !source.startsWith("file:///")) {
             PlaySource.Failed(ApiResult.Unavailable("No automatic preview."))
         } else {
-            val url = mediaStreamUrl(gateway, source.removePrefix("file://"), profile)
+            val url = address(gateway, source.removePrefix("file://"))
             PlaySource.Gateway(url, mediaRequestHeaders(signIn(url, gateway)))
         }
 

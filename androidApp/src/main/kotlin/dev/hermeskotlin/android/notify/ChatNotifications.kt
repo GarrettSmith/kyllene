@@ -27,7 +27,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import dev.hermeskotlin.android.HeraldActivity
 import dev.hermeskotlin.android.R
+import android.graphics.Bitmap
+import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.core.chat.extractReplyMedia
 import dev.hermeskotlin.core.chat.replyTextOrNull
+import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.media.MediaType
 import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.choicesAway
@@ -42,9 +47,14 @@ import dev.hermeskotlin.ui.calls.agentCallReason
 import dev.hermeskotlin.ui.calls.callReason
 import dev.hermeskotlin.wearlink.WatchScope
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,10 +66,15 @@ import kotlinx.coroutines.flow.update
 /** One bot's line in a room's notification, with when it was written. */
 data class RoomNotice(val bot: Bot, val picture: ByteArray?, val text: String, val at: Long)
 
+/** The gateway and profile a reply's chat runs in: the only place its attachments are fetched from. */
+data class ReplyOwner(val gateway: GatewayUrl, val profile: String?)
+
 class ChatNotifications(
     private val context: Context,
     /** Why the agent called, for a call picked up on the watch to open with. */
     private val openers: CallOpeners = CallOpeners(),
+    /** A small still of a reply's gateway picture or clip, for its notification; null where none is fetched. */
+    private val loadPreview: (suspend (ReplyMedia, ReplyOwner) -> Bitmap?)? = null,
 ) : InboxNotices {
 
     private val manager = NotificationManagerCompat.from(context)
@@ -728,40 +743,92 @@ class ChatNotifications(
     /** The call screen's Answer: the same as the notification's. */
     fun answer(requestId: String): Intent? = _ringing.value[requestId]?.let(::answerIntent)
 
-    /** A finished turn, with an inline Reply that sends the next prompt to the same chat. */
-    fun postReply(storedSessionId: String, title: String?, text: String, failed: Boolean) {
+    /**
+     * A finished turn, with an inline Reply that sends the next prompt to the same chat. With its chat's [owner], the
+     * first gateway picture or clip it delivered is fetched afterwards and shown as a still in the same notification.
+     */
+    fun postReply(storedSessionId: String, title: String?, text: String, failed: Boolean, owner: ReplyOwner? = null) {
+        stopPreview(storedSessionId)
         if (!failed && text.replyTextOrNull() == null) return
-        val preview = text.toPlainText().take(MAX_PREVIEW)
-            // A reply that is only a picture is still a reply; other markup that renders as nothing isn't.
+        // The words without the attachments: a `MEDIA:` path is the gateway's, not something to read.
+        val (words, media) = if (failed) text to emptyList() else extractReplyMedia(text)
+        val preview = (if (media.isEmpty()) text else words).toPlainText().take(MAX_PREVIEW)
+            // A reply that is only a picture or file is still a reply; other markup that renders as nothing isn't.
             .ifBlank {
                 when {
                     failed -> str(R.string.notification_turn_failed_text)
-                    MARKDOWN_IMAGE.containsMatchIn(text) -> finished
+                    media.isNotEmpty() || MARKDOWN_IMAGE.containsMatchIn(text) -> finished
                     else -> return
                 }
             }
-        val input = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT).setLabel(str(R.string.notification_message_hermes)).build()
-        val notification = base(CHANNEL_REPLIES, storedSessionId, title)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setContentTitle(
-                if (failed) str(R.string.notification_turn_failed) else title?.takeIf { it.isNotBlank() } ?: str(R.string.notification_hermes_replied),
-            )
-            .setContentText(preview)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
-            .addAction(
-                NotificationCompat.Action.Builder(
-                    0,
-                    str(R.string.notification_reply),
-                    action(NotificationActionReceiver.ACTION_REPLY, storedSessionId, mutable = true) {
-                        putExtra(NotificationActionReceiver.EXTRA_SESSION_ID, storedSessionId)
-                    },
-                ).addRemoteInput(input).setAllowGeneratedReplies(true).setAuthenticationRequired(true).build(),
-            )
-            .build()
-        post(storedSessionId, REPLY_ID, notification)
+        val postedAt = System.currentTimeMillis()
+        val token = UUID.randomUUID().toString()
+        fun build(still: Bitmap?): Notification {
+            val input = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT).setLabel(str(R.string.notification_message_hermes)).build()
+            val builder = base(CHANNEL_REPLIES, storedSessionId, title)
+                .setWhen(postedAt)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setContentTitle(
+                    if (failed) str(R.string.notification_turn_failed) else title?.takeIf { it.isNotBlank() } ?: str(R.string.notification_hermes_replied),
+                )
+                .setContentText(preview)
+                .addAction(
+                    NotificationCompat.Action.Builder(
+                        0,
+                        str(R.string.notification_reply),
+                        action(NotificationActionReceiver.ACTION_REPLY, storedSessionId, mutable = true) {
+                            putExtra(NotificationActionReceiver.EXTRA_SESSION_ID, storedSessionId)
+                        },
+                    ).addRemoteInput(input).setAllowGeneratedReplies(true).setAuthenticationRequired(true).build(),
+                )
+                // Which post this is: a still that comes late fills in only this one, never a newer reply or a failure.
+                .addExtras(Bundle().apply { putString(EXTRA_REPLY_TOKEN, token) })
+            if (still == null) return builder.setStyle(NotificationCompat.BigTextStyle().bigText(preview)).build()
+            return builder
+                .setStyle(NotificationCompat.BigPictureStyle().bigPicture(still).setSummaryText(preview).showBigPictureWhenCollapsed(true))
+                // Filling in the picture isn't a second reply.
+                .setOnlyAlertOnce(true)
+                // A locked phone that hides private content shows that a reply came, never the picture.
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(base(CHANNEL_REPLIES, storedSessionId, title).setWhen(postedAt).setContentTitle(str(R.string.notification_hermes_replied)).build())
+                .build()
+        }
+        if (!post(storedSessionId, REPLY_ID, build(null))) return
+        val load = loadPreview ?: return
+        if (owner == null) return
+        val shown = media.firstOrNull { it.onGateway && (it.isImage || it.mediaType == MediaType.Video) } ?: return
+        val job = previewScope.launch(start = CoroutineStart.LAZY) {
+            val still = try {
+                load(shown, owner)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            // Swiped away, read, cancelled or replaced meanwhile: the still is dropped, never posted on its own.
+            val active = runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+                .any { it.tag == storedSessionId && it.id == REPLY_ID && it.notification.extras.getString(EXTRA_REPLY_TOKEN) == token }
+            if (active) post(storedSessionId, REPLY_ID, build(still))
+        }
+        synchronized(previews) { previews[storedSessionId] = job }
+        job.invokeOnCompletion { synchronized(previews) { previews.remove(storedSessionId, job) } }
+        job.start()
     }
 
-    fun cancelReply(storedSessionId: String) = manager.cancel(storedSessionId, REPLY_ID)
+    /** The still each chat's reply notification waits for, by stored session id. */
+    private val previews = mutableMapOf<String, Job>()
+
+    /** Main-thread scope, so a still is checked against the shade and posted in order with everything else. */
+    private val previewScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private fun stopPreview(storedSessionId: String) {
+        synchronized(previews) { previews.remove(storedSessionId) }?.cancel()
+    }
+
+    fun cancelReply(storedSessionId: String) {
+        stopPreview(storedSessionId)
+        manager.cancel(storedSessionId, REPLY_ID)
+    }
 
     /**
      * A message from [bot], as Android shows a conversation: the bot's face and name, its words, and an
@@ -994,6 +1061,7 @@ class ChatNotifications(
     fun cancelAttention() {
         unreadBotMessages.clear()
         unreadRoomLines.clear()
+        synchronized(previews) { previews.values.toList().also { previews.clear() } }.forEach(Job::cancel)
         // A call stays: Herald starting behind its full screen isn't the user looking ([hangUp] is).
         manager.activeNotifications.filter { it.id != WORKING_ID && it.id != VOICE_ID && it.id != READ_ALOUD_ID && it.id != CALL_ID }.forEach { manager.cancel(it.tag, it.id) }
     }
@@ -1070,6 +1138,9 @@ class ChatNotifications(
 
         /** On the launch intent of a bot's notification or shortcut: the bot's profile. */
         const val EXTRA_OPEN_BOT = "open_bot"
+
+        /** In a reply notification's extras: which post it is, for the still that fills it in later. */
+        private const val EXTRA_REPLY_TOKEN = "reply_token"
 
         private const val CHANNEL_WORKING_OLD = "working"
         private const val LIVE_UPDATE_ID = 73

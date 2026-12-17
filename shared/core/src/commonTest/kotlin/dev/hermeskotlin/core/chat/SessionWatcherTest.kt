@@ -160,6 +160,35 @@ class SessionWatcherTest {
     }
 
     @Test
+    fun aLegacyListedChatsReplyDoesNotSayWhereItsFilesAre() = runTest {
+        // An older gateway lists every profile's chats in one answer, without saying whose each is.
+        live.value = listOf(Row("a", "working"))
+        val watcher = setup(authority = false).watcher
+        watcher.chats.first { "a" in it }
+        val end = async { watcher.turnEnds.first() }
+        runCurrent()
+        sockets.last().push(event("message.complete", "rt-a", """{"text":"MEDIA:/opt/data/a.png","status":"complete"}"""))
+        val ended = end.await()
+        assertEquals("MEDIA:/opt/data/a.png", ended.text)
+        // No gateway: the notifier has no owner to fetch a still from, so the text posts alone.
+        assertNull(ended.gateway)
+    }
+
+    @Test
+    fun aLaunchProfileChatsReplySaysItsGatewayWithNoNamedProfile() = runTest {
+        // The session authority's unnamed list is the launch profile's alone, as an open chat with no profile is.
+        live.value = listOf(Row("a", "working"))
+        val watcher = setup(authority = true).watcher
+        watcher.chats.first { "a" in it }
+        val end = async { watcher.turnEnds.first() }
+        runCurrent()
+        sockets.last().push(event("message.complete", "rt-a", """{"text":"MEDIA:/opt/data/a.png","status":"complete"}"""))
+        val ended = end.await()
+        assertEquals(FakeGateway.URL, ended.gateway)
+        assertNull(ended.profile)
+    }
+
+    @Test
     fun aRequestAnsweredOnAnotherClientLeavesOnceTheListStopsShowingItWaiting() = runTest {
         live.value = listOf(Row("a", "working"))
         val watcher = setup().watcher
@@ -456,7 +485,7 @@ class SessionWatcherTest {
         val end = async { watcher.turnEnds.first() }
         runCurrent()
         sockets.last().push(event("message.complete", "rt-b", """{"text":"All done.","status":"complete"}"""))
-        assertEquals(WatchedTurnEnd("b", "Chat b", "All done.", TurnOutcome.Complete, null), end.await())
+        assertEquals(WatchedTurnEnd("b", "Chat b", "All done.", TurnOutcome.Complete, null, FakeGateway.URL), end.await())
     }
 
     @Test
@@ -531,6 +560,12 @@ class SessionWatcherTest {
         assertEquals("w", callChat?.storedId)
         assertEquals("work", callChat?.profile)
         assertNull(watcher.findForCall(GatewayUrl.parse("https://other.test"), "rt-w"))
+
+        // Its reply's files are the chat's own profile's, not the one switched to since.
+        val end = async { watcher.turnEnds.first() }
+        runCurrent()
+        sockets.last().push(event("message.complete", "rt-w", """{"text":"MEDIA:/opt/data/a.png","status":"complete"}"""))
+        assertEquals(WatchedTurnEnd("w", "Work Chat", "MEDIA:/opt/data/a.png", TurnOutcome.Complete, null, FakeGateway.URL, "work"), end.await())
     }
 
     private companion object {

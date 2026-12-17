@@ -113,7 +113,8 @@ class WatchNotifier(
                 if (bots.botWithChat(end.storedId) != null) return@collect
                 // A room member's turn: its reply is the room's line, which RoomNotifier tells.
                 if (rooms.isRoomTurn(end.title)) return@collect
-                notifications.postReply(end.storedId, end.title.ifBlank { null }, end.replyText(notifications.finished), end.failed)
+                val owner = end.gateway?.let { ReplyOwner(it, end.profile) }
+                notifications.postReply(end.storedId, end.title.ifBlank { null }, end.replyText(notifications.finished), end.failed, owner)
             }
         }
     }

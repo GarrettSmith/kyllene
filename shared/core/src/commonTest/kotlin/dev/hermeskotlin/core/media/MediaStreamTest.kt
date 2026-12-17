@@ -15,6 +15,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -226,6 +227,26 @@ class MediaStreamTest {
         assertEquals(mapOf("Cookie" to "hermes_session_at=t"), preview.headers)
         assertIs<PlaySource.Failed>(sources.thumbnail("https://example.com/a.mp4", gateway, "rin"))
         assertIs<PlaySource.Failed>(sources.thumbnail("data:video/mp4;base64,AAAA", gateway, "rin"))
+        assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun picturePreviewsReadThroughTheProfilesDownloadRouteOnly() = runTest {
+        val asked = mutableListOf<String>()
+        val sources = MediaSources(MediaApi(createHttpClient(MockEngine { request ->
+            asked += request.url.encodedPath
+            respond("", HttpStatusCode.NotFound)
+        }))) { _, _ -> WebSession(listOf("hermes_session_at=t; Path=/"), emptyMap(), null) }
+        // The stream route refuses pictures (415), so a picture's preview asks the download route, with its profile.
+        val preview = assertIs<PlaySource.Gateway>(sources.pictureThumbnail("file:///opt/a.png", gateway, "rin"))
+        val url = Url(preview.url)
+        assertEquals("/api/fs/download", url.encodedPath)
+        assertEquals("/opt/a.png", url.parameters["path"])
+        assertEquals("rin", url.parameters["profile"])
+        assertEquals(mapOf("Cookie" to "hermes_session_at=t"), preview.headers)
+        assertIs<PlaySource.Failed>(sources.pictureThumbnail("https://example.com/a.png", gateway, "rin"))
+        assertIs<PlaySource.Failed>(sources.pictureThumbnail("data:image/png;base64,AAAA", gateway, "rin"))
+        assertIs<PlaySource.Failed>(sources.pictureThumbnail("/opt/a.png", null, "rin"))
         assertEquals(emptyList(), asked)
     }
 

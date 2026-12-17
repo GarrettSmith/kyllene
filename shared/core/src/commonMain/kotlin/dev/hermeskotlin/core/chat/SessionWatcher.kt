@@ -51,8 +51,20 @@ data class WatchedChat(
     val launchScope: Boolean = false,
 )
 
-/** A watched chat's turn ended: its reply's [text] (null: not known), or [error] when it failed. */
-data class WatchedTurnEnd(val storedId: String, val title: String, val text: String?, val outcome: TurnOutcome, val error: String?)
+/**
+ * A watched chat's turn ended: its reply's [text] (null: not known), or [error] when it failed. [gateway] and [profile]
+ * are the chat's, where the files the reply delivered are; null [gateway]: not known which gateway or profile (then
+ * [profile] says nothing).
+ */
+data class WatchedTurnEnd(
+    val storedId: String,
+    val title: String,
+    val text: String?,
+    val outcome: TurnOutcome,
+    val error: String?,
+    val gateway: GatewayUrl? = null,
+    val profile: String? = null,
+)
 
 /**
  * Follows the chats running on the gateway that this phone doesn't have open, so their approvals,
@@ -354,7 +366,10 @@ class SessionWatcher(
                 }
                 val error = payload.string("error") ?: payload.string("failure_reason")
                 val title = _chats.value[chat.storedId]?.title ?: chat.title
-                _turnEnds.emit(WatchedTurnEnd(chat.storedId, title, payload.string("text").orEmpty(), outcome, error))
+                // A legacy list's row can be any profile's: its null profile isn't the launch profile, so where its
+                // files are stays unknown rather than defaulting.
+                val owner = chat.gateway?.takeIf { chat.profile != null || chat.launchScope }
+                _turnEnds.emit(WatchedTurnEnd(chat.storedId, title, payload.string("text").orEmpty(), outcome, error, owner, chat.profile))
             }
         }
     }
