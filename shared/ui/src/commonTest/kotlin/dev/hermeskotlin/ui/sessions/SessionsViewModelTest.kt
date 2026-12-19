@@ -395,6 +395,40 @@ class SessionsViewModelTest {
         collector.cancel()
     }
 
+    @Test
+    fun subagentsKeepAnUnopenedParentInRunningUntilTheRosterClears() = runTest(dispatcher) {
+        val socket = LiveGateway(
+            mapOf("a" to "idle", "b" to "working"),
+            projects = mapOf("subagent.roster" to """{"sessions":[{"session_id":"a","subagents":2},{"session_id":"elsewhere","subagents":1}]}"""),
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(setOf("a", "b"), vm.statuses.value.filterValues { AttentionFilter.Running.keeps(it) }.keys)
+        assertFalse("session.resume" in socket.methods)
+
+        socket.projects["subagent.roster"] = """{"sessions":[]}"""
+        advanceTimeBy(11_000)
+        runCurrent()
+        assertEquals(setOf("b"), vm.statuses.value.filterValues { AttentionFilter.Running.keeps(it) }.keys)
+
+        vm.setVisible(false)
+        advanceTimeBy(6_000)
+        val stopped = socket.methods.count { it == "subagent.roster" }
+        socket.projects["subagent.roster"] = """{"sessions":[{"session_id":"a","subagents":1}]}"""
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(stopped, socket.methods.count { it == "subagent.roster" })
+        vm.setVisible(true)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(setOf("a", "b"), vm.statuses.value.filterValues { AttentionFilter.Running.keeps(it) }.keys)
+    }
+
     /**
      * Chat "a" was read to its end at 1300, then a prompt runs in it. Each of [rows] is the list's row for it as
      * the turn goes on: the user's prompt, the first tool call, its result. Running and nothing else all through

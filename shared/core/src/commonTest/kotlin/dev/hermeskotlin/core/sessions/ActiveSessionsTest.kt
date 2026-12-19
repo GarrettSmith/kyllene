@@ -51,6 +51,123 @@ class ActiveSessionsTest {
 
 
     @Test
+    fun rosterHydratesWithoutAttachClearsAndRehydratesOnReconnect() = runTest {
+        var roster = """{"sessions":[{"session_id":"parent","subagents":2},{"session_id":"background-only","background":1},{"session_id":"ended","subagents":0},null,{}, {"session_id":"negative","subagents":-1}]}"""
+        val fake = FakeGateway(backgroundScope).apply {
+            ready = { FakeGateway.QUIET_READY }
+            answer = { call -> if (call.method == "subagent.roster") roster else """{"sessions":[]}""" }
+        }
+        val active = ActiveSessions(fake.start(), backgroundScope)
+        backgroundScope.launch { active.live.collect {} }
+        active.live.first { it.subagents[null] == setOf("parent") }
+        assertTrue(active.live.value.statuses.isEmpty())
+        assertTrue(fake.sent("session.resume").isEmpty())
+
+        // A parent turn ending cannot clear its still-running children.
+        fake.socket.push(event("message.complete"))
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(setOf("parent"), active.live.value.subagents[null])
+
+        roster = """{"sessions":[]}"""
+        advanceTimeBy(11_000)
+        runCurrent()
+        assertEquals(emptySet(), active.live.value.subagents[null])
+
+        roster = """{"sessions":[{"session_id":"new-parent","subagents":1}]}"""
+        fake.socket.serverClose(1006, "gone")
+        assertEquals(LiveSessions(), active.live.first { it.subagents.isEmpty() })
+        active.live.first { it.subagents[null] == setOf("new-parent") }
+        assertEquals(2, fake.sockets.size)
+    }
+
+    @Test
+    fun aSlowRosterDoesNotHoldTurnStatusAndItsOldSocketReplyCannotReturn() = runTest {
+        var held: FakeGateway.Call? = null
+        var hold = true
+        val fake = FakeGateway(backgroundScope).apply {
+            ready = { FakeGateway.QUIET_READY }
+            answer = { call -> when (call.method) {
+                "subagent.roster" -> if (hold) { held = call; null } else """{"sessions":[]}"""
+                "session.active_list" -> """{"sessions":[${row("turn", "working")}]}"""
+                else -> "{}"
+            } }
+        }
+        val active = ActiveSessions(fake.start(), backgroundScope)
+        backgroundScope.launch { active.live.collect {} }
+        active.live.first { it.statuses["turn"] == LiveStatus.Working }
+        runCurrent()
+        assertTrue(held != null)
+        assertTrue(testScheduler.currentTime < 10_000)
+        hold = false
+        fake.socket.serverClose(1006, "gone")
+        active.live.first { it.subagents.containsKey(null) }
+        held!!.socket.push(held!!.reply("""{"sessions":[{"session_id":"old-owner","subagents":1}]}"""))
+        runCurrent()
+        assertEquals(emptySet(), active.live.value.subagents[null])
+    }
+
+    @Test
+    fun missingRosterStopsUntilReconnectWhileTurnPollingContinues() = runTest {
+        var unsupported = true
+        val fake = FakeGateway(backgroundScope).apply {
+            ready = { FakeGateway.QUIET_READY }
+            answer = { call -> when (call.method) {
+                "subagent.roster" -> if (unsupported) call.error(-32601, "Method not found") else
+                    """{"sessions":[{"session_id":"parent","subagents":1}]}"""
+                "session.active_list" -> """{"sessions":[${row("turn", "working")}]}"""
+                else -> "{}"
+            } }
+        }
+        val active = ActiveSessions(fake.start(), backgroundScope)
+        backgroundScope.launch { active.live.collect {} }
+        active.live.first { "turn" in it.rows }
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertEquals(1, fake.sent("subagent.roster").size)
+        assertTrue(fake.sent("session.active_list").size > 1)
+        assertEquals(emptySet(), active.live.value.subagents[null])
+        unsupported = false
+        fake.socket.serverClose(1006, "gone")
+        active.live.first { it.subagents[null] == setOf("parent") }
+        assertEquals(2, fake.sent("subagent.roster").size)
+    }
+
+    @Test
+    fun rosterScopesProfilesOnEitherAuthorityAndFailureClearsOnlyItsOwner() = runTest {
+        for (authority in listOf(false, true)) {
+            val replies = mutableMapOf<String?, String>(
+                null to """{"sessions":[{"session_id":"launch","subagents":1}]}""",
+                "work" to """{"sessions":[{"session_id":"same-id","subagents":1}]}""",
+                "bot" to """{"sessions":[{"session_id":"bot-parent","subagents":1}]}""",
+            )
+            val fake = FakeGateway(backgroundScope, reconnects = false).apply {
+                ready = { if (authority) """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" else FakeGateway.QUIET_READY }
+                answer = { call -> if (call.method == "subagent.roster") replies[call.param("profile")] ?: """{"sessions":[]}""" else """{"sessions":[]}""" }
+            }
+            val profiles = ProfileStore(InMemoryKeyValueStore()).apply { set(FakeGateway.URL, "work") }
+            val active = ActiveSessions(fake.start(), backgroundScope, profiles = profiles)
+            val owner = Any()
+            active.watchProfiles(owner, setOf("bot"))
+            val collector = backgroundScope.launch { active.live.collect {} }
+            active.live.first { it.subagents["bot"] == setOf("bot-parent") }
+            assertEquals(setOf("same-id"), active.live.value.subagents["work"])
+            assertEquals(setOf("launch"), active.live.value.subagents[null])
+            replies["work"] = "error:5000:temporarily_unavailable"
+            advanceTimeBy(11_000)
+            runCurrent()
+            assertEquals(emptySet(), active.live.value.subagents["work"])
+            assertEquals(setOf("launch"), active.live.value.subagents[null])
+            assertEquals(setOf("bot-parent"), active.live.value.subagents["bot"])
+            profiles.set(FakeGateway.URL, "other")
+            active.unwatchProfiles(owner)
+            active.live.first { "other" in it.subagents && "bot" !in it.subagents && "work" !in it.subagents }
+            assertEquals(emptySet(), active.live.value.subagents["other"])
+            collector.cancel()
+        }
+    }
+
+    @Test
     fun eachStatusMapsByStoredId() = runTest {
         val gateway = connect(backgroundScope)
         gateway.answer = """{"sessions":[${row("a", "working")},${row("b", "waiting")},${row("c", "starting")},${row("d", "idle")},${row("e", "streaming")},${row("f", "resuming")},${row("g", "sleeping")}]}"""

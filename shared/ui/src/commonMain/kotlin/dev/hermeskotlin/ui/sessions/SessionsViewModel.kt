@@ -238,7 +238,7 @@ class SessionsViewModel(
     fun readUpTo(session: SessionSummary): Double? = seen.value?.readUpTo(session)
 
     private val waiting = attention.waiting
-    private val running = attention.running
+    private val running = bound.flatMapLatest { attention.sidebarRunning(it?.second) }
     private val requestsByChat = attention.requestsByChat
 
     fun setAttentionFilter(filter: AttentionFilter) {

@@ -53,6 +53,39 @@ class AttentionTrackerTest {
         """{"jsonrpc":"2.0","id":"$id","method":"approval","params":{"session_id":"$runtimeId","command":"rm -rf build","choices":["once","deny"]}}"""
 
     @Test
+    fun sidebarChildrenAreOwnerScopedAndNeverMakeTheIdleTurnBusy() = runTest {
+        val gateway = FakeGateway(backgroundScope).apply {
+            ready = { FakeGateway.QUIET_READY }
+            http = { json("""{"messages":[]}""") }
+            answer = { call -> when (call.method) {
+                "session.resume" -> """{"session_id":"runtime-parent","running":false}"""
+                "session.active_list" -> """{"sessions":[]}"""
+                "subagent.roster" -> if (call.param("profile") == "work")
+                    """{"sessions":[{"session_id":"parent","subagents":1}]}""" else """{"sessions":[]}"""
+                else -> "{}"
+            } }
+        }
+        val connection = gateway.start()
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(gateway.client), backgroundScope)
+        val tracker = AttentionTracker(connection, host, active, backgroundScope)
+        val chat = host.open(url, "parent", "work")
+        chat.state.first { it.runtimeSessionId == "runtime-parent" }
+        val sidebar = tracker.sidebarRunning("work")
+        backgroundScope.launch { sidebar.collect {} }
+        sidebar.first { it["parent"] == true }
+        assertEquals(false, chat.state.value.running)
+        assertEquals(false, tracker.running.first { "parent" in it }["parent"])
+        assertEquals(emptyMap(), tracker.waiting.first())
+        assertEquals(false, tracker.sidebarRunning(null).first { "parent" in it }["parent"])
+
+        // No mounted/open chat is required for subsequent sidebar polls.
+        host.close()
+        advanceTimeBy(11_000)
+        assertEquals(true, sidebar.first { it["parent"] == true }["parent"])
+    }
+
+    @Test
     fun aChatLeftWaitingStaysMarkedAfterOpeningAnother() = runTest {
         val (host, tracker, transport) = setup(backgroundScope)
         host.open(url, "stored-1", null).state.first { it.runtimeSessionId == "rt1" }

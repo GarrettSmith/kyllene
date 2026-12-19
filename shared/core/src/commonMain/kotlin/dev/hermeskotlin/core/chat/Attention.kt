@@ -8,6 +8,9 @@ import dev.hermeskotlin.core.sessions.LiveStatus
 import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -67,7 +70,7 @@ data class LiveAttention(
 class AttentionTracker(
     connection: GatewayConnection,
     host: ChatHost,
-    active: ActiveSessions,
+    private val active: ActiveSessions,
     scope: CoroutineScope,
     private val clock: () -> Long = { getTimeMillis() },
 ) {
@@ -173,6 +176,19 @@ class AttentionTracker(
         val (links, profiles) = linked
         running(links, profiles, turns, openPair?.second, live)
     }.stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
+
+    /** Sidebar work only: delegated children do not change turn, composer or notification state. */
+    fun sidebarRunning(profile: String?): Flow<Map<String, Boolean>> = flow {
+        val owner = Any()
+        active.watchProfiles(owner, setOfNotNull(profile))
+        try {
+            emitAll(combine(running, active.live) { turns, live ->
+                turns + live.subagents[profile].orEmpty().associateWith { true }
+            })
+        } finally {
+            active.unwatchProfiles(owner)
+        }
+    }
 
     private fun running(
         links: Map<String, String>, profiles: Map<String, String?>, turns: Map<String, Turn>,

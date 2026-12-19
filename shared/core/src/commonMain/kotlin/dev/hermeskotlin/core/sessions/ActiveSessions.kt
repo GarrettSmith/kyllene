@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -37,6 +38,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlin.concurrent.Volatile
 
@@ -96,6 +99,8 @@ data class LiveSessions(
     val askedAtMillis: Long = 0,
     val profileAskedAt: Map<String?, Long> = emptyMap(),
     private val client: JsonRpcClient? = null,
+    /** Stored parent ids with live children, scoped by the profile that answered. Never turn state. */
+    val subagents: Map<String?, Set<String>> = emptyMap(),
 ) {
     val statuses: Map<String, LiveStatus> get() = rows.mapValues { it.value.status }
 
@@ -177,7 +182,7 @@ class ActiveSessions(
         launch(start = CoroutineStart.UNDISPATCHED) {
             client.events.collect { if (it.type in CHANGES) nudges.trySend(Unit) }
         }
-        if (client.sessionAuthority) {
+        run {
             profiles?.let { store ->
                 launch(start = CoroutineStart.UNDISPATCHED) {
                     store.changes.collect { if (it == gateway) wakes.trySend(Unit) }
@@ -191,13 +196,25 @@ class ActiveSessions(
                     .collect { wakes.trySend(Unit) }
             }
         }
+        val current = MutableStateFlow(live.value.takeIf { it.belongsTo(client) })
+        launch { current.filterNotNull().collect { send(it) } }
+        val unsupported = mutableSetOf<String?>()
         val lastByProfile = mutableMapOf<String?, ProfileSnapshot>()
         while (true) {
             // Drain any stale wake buffered before this poll starts so we don't fire a redundant back-to-back ask.
             wakes.tryReceive()
             val askedAt = clock()
-            val snapshot = fetchAll(client, gateway, askedAt, lastByProfile)
-            if (snapshot != null) send(snapshot)
+            coroutineScope {
+                launch {
+                    fetchAll(client, gateway, askedAt, lastByProfile)?.let { fresh ->
+                        current.update { fresh.copy(subagents = it?.subagents.orEmpty()) }
+                    }
+                }
+                launch {
+                    val roster = fetchSubagents(client, gateway, unsupported)
+                    current.update { (it ?: LiveSessions(client = client)).copy(subagents = roster) }
+                }
+            }
             val nudged = withTimeoutOrNull(if (inBackground) backgroundPollMs else pollMs) {
                 select { nudges.onReceive { true }; wakes.onReceive { false } }
             }
@@ -206,6 +223,45 @@ class ActiveSessions(
                 delay(settleMs)
                 nudges.tryReceive()
             }
+        }
+    }
+
+    private suspend fun profileScopes(gateway: GatewayUrl): List<String?> = buildList {
+        add(null)
+        profiles?.get(gateway)?.takeIf(String::isNotBlank)?.let(::add)
+        watchedProfiles.value.values.forEach { names -> names.forEach(::add) }
+    }.distinct()
+
+    private suspend fun fetchSubagents(
+        client: JsonRpcClient,
+        gateway: GatewayUrl,
+        unsupported: MutableSet<String?>,
+    ): Map<String?, Set<String>> = coroutineScope {
+        // Unlike legacy active_list, roster is profile-scoped on either authority.
+        profileScopes(gateway).map { profile ->
+            async {
+                var missing = false
+                val ids = if (profile in unsupported) emptySet() else try {
+                    val params = buildJsonObject { profile?.let { put("profile", it) } }
+                    val result = client.request("subagent.roster", params, timeoutMs = ACTIVE_LIST_TIMEOUT_MS)
+                    ((result as? JsonObject)?.get("sessions") as? JsonArray).orEmpty().mapNotNullTo(LinkedHashSet()) { row ->
+                        val obj = row as? JsonObject ?: return@mapNotNullTo null
+                        val count = (obj["subagents"] as? JsonPrimitive)?.intOrNull ?: 0
+                        obj.string("session_id")?.takeIf { it.isNotBlank() && count > 0 }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: RpcException) {
+                    if (e.code == -32601) missing = true
+                    emptySet()
+                } catch (_: Exception) {
+                    emptySet()
+                }
+                Triple(profile, ids, missing)
+            }
+        }.awaitAll().associate { (profile, ids, missing) ->
+            if (missing) unsupported.add(profile)
+            profile to ids
         }
     }
 
@@ -226,11 +282,7 @@ class ActiveSessions(
                 null
             }
         }
-        val scopes = buildList {
-            add(null)
-            profiles?.get(gateway)?.takeIf(String::isNotBlank)?.let(::add)
-            watchedProfiles.value.values.forEach { names -> names.forEach(::add) }
-        }.distinct()
+        val scopes = profileScopes(gateway)
         lastByProfile.keys.retainAll(scopes.toSet())
         val results = coroutineScope {
             scopes.map { scope ->
