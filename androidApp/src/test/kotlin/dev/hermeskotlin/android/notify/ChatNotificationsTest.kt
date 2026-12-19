@@ -315,7 +315,7 @@ class ChatNotificationsTest {
         assertEquals(0, posted.activeNotifications.size)
 
         withPreviews.postReply("chat", "Bot chat", "MEDIA:/opt/data/a.png", failed = false, owner = owner)
-        withPreviews.cancelAttention()
+        withPreviews.cancelChatAttention()
         stills.answers.last().complete(still())
         idle()
         assertEquals(0, posted.activeNotifications.size)

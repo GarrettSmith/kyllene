@@ -125,6 +125,12 @@ class HeraldActivity : FragmentActivity() {
                         windowPrefs.edit { putBoolean(KEY_DARK, dark) }
                     },
                     locked = locked,
+                    onViewedChat = { id ->
+                        if (resumed.value && !appLock.locked.value && links.pending.value == null &&
+                            roomLinks.pending.value == null && inboxLinks.pending.value == null) {
+                            notifications.cancelViewedChat(id)
+                        }
+                    },
                     onUnlock = lockGate::ask,
                     phoneQuestion = question,
                 )

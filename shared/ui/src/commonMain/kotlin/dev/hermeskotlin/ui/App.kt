@@ -167,6 +167,7 @@ fun App(
     phoneQuestion: PhoneQuestion? = null,
     titleBar: TitleBar? = null,
     onSessionEnded: (gatewayUrl: String) -> Unit = {},
+    onViewedChat: (String) -> Unit = {},
 ) {
     // Nothing is drawn until the stored settings are read, so the first frame has the right theme.
     val settingsStore = koinInject<SettingsStore>()
@@ -206,7 +207,7 @@ fun App(
                     if (locked) {
                         AppLockCover(onUnlock)
                     } else {
-                        Routes()
+                        Routes(onViewedChat)
                         PhoneQuestionDialog(phoneQuestion)
                     }
                 }
@@ -322,7 +323,7 @@ private fun callErrorText(error: CallError): String = when (error) {
 }
 
 @Composable
-private fun Routes() {
+private fun Routes(onViewedChat: (String) -> Unit) {
     val app: AppViewModel = koinViewModel()
     val route by app.route.collectAsStateWithLifecycle()
     val callError by app.callError.collectAsStateWithLifecycle()
@@ -422,7 +423,7 @@ private fun Routes() {
             )
             CompositionLocalProvider(LocalBackupOffer provides card) {
                 Home(
-                    r, app, onOpenGateways = { gatewaysOpen = true }, onRevealChat = ::revealChat, chat = chat,
+                    r, app, onViewedChat = onViewedChat, onOpenGateways = { gatewaysOpen = true }, onRevealChat = ::revealChat, chat = chat,
                     openSettings = restoreAsked, onSettingsOpened = { restoreAsked = false }, onCloseBackup = backup::close,
                 )
             }
@@ -518,6 +519,7 @@ private fun Home(
     onOpenGateways: () -> Unit,
     onRevealChat: () -> Unit,
     chat: ChatViewModel,
+    onViewedChat: (String) -> Unit,
     /** Settings is asked for from outside the screens (the backup card's Restore); [onSettingsOpened] once it's open. */
     openSettings: Boolean = false,
     onSettingsOpened: () -> Unit = {},
@@ -744,6 +746,12 @@ private fun Home(
     // The phone's drawer over the chat: the sidebar says it all there, so the banner waits until it closes.
     val drawerOver by remember { derivedStateOf { sidebar.drawerOver } }
     DisposableEffect(others) { onDispose { others.setChatShown(false) } }
+    val notificationChat = remember(app, chat) { app.notificationChat(chat.boundSession) }
+    ViewedChatEffect(notificationChat, rooms, roomLinks, inboxLinks,
+        covered = !chatShown || drawerOver || openSettings || shownInboxLink != null,
+    ) { id ->
+        if (app.route.value == route && app.notificationChatId(chat.boundSession) == id) onViewedChat(id)
+    }
     // Every id the open chat goes by (a bot's chat moves on after /compress), so it never counts as another.
     val openIds = setOfNotNull(openSessionId, route.target.storedSessionId, openBot?.canonicalSession?.id, openBot?.canonicalSession?.openId)
     LaunchedEffect(openIds) { others.setOpenChat(openIds) }

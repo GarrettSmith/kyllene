@@ -104,6 +104,9 @@ class ChatLinks {
         is AppLink.Bot -> openBot(link.profile, label = null)
     }
 
+    /** Explicit navigation supersedes a queued or in-progress external link. */
+    fun cancel() { _pending.value = null }
+
     /** Clears [link] once opened, unless a newer one came in meanwhile. */
     fun consume(link: ChatLink) = _pending.update { if (it == link) null else it }
 }

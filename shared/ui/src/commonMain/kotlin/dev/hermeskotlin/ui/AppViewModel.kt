@@ -50,6 +50,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.stateIn
@@ -147,6 +153,23 @@ class AppViewModel(
 
     private val _route = MutableStateFlow<Route>(Route.Loading)
     val route: StateFlow<Route> = _route.asStateFlow()
+
+    /** A settled route, using its bound session when a new chat acquires a stored id after its first send. */
+    fun notificationChat(bound: StateFlow<Pair<ChatSession, ChatTarget>?>): Flow<String?> {
+        val live = bound.flatMapLatest { opened ->
+            opened?.first?.state?.map { opened to it.storedSessionId } ?: flowOf(null)
+        }
+        return combine(_route, links.pending, live) { _, _, _ -> notificationChatId(bound) }
+    }
+
+    /** Read again at the UI effect boundary; a collected id may predate the latest navigation. */
+    fun notificationChatId(bound: StateFlow<Pair<ChatSession, ChatTarget>?>): String? {
+        val target = (_route.value as? Route.Chat)?.target ?: return null
+        if (links.pending.value != null) return null
+        return target.storedSessionId ?: bound.value?.takeIf { (session, opened) ->
+            opened == target && session === host.session.value && session.ownerVersion == host.ownerVersion.value
+        }?.first?.state?.value?.storedSessionId
+    }
 
     private val _chatsProfile = MutableStateFlow<String?>(null)
 
@@ -274,32 +297,40 @@ class AppViewModel(
         }
         // A tapped notification names its chat; open it once signed in (it waits through Loading).
         viewModelScope.launch {
-            combine(links.pending, _route) { link, route -> link?.takeIf { route is Route.Chat } }
-                .filterNotNull()
-                .collect { link ->
-                    links.consume(link)
-                    if (!link.current()) return@collect
-                    cancelPendingCall()
-                    if (link.draft?.start == DraftStart.VoiceChat) {
-                        openDefaultCall()
-                        return@collect
-                    }
-                    val open = (_route.value as? Route.Chat)?.target?.storedSessionId
-                    val bot = link.bot
-                    val stored = link.storedSessionId
-                    when {
-                        bot != null -> {
-                            val readUpTo = stored?.let { lastLook(it, profile = bot) }
-                            if (link.current()) openBotLink(bot, link.title, stored, link.draft, readUpTo)
+            combine(links.pending, _route.map { it is Route.Chat }.distinctUntilChanged()) { link, ready -> link?.takeIf { ready } }
+                .distinctUntilChanged()
+                .collectLatest { link ->
+                    link ?: return@collectLatest
+                    try {
+                        val current = { links.pending.value === link && link.current() }
+                        if (!current()) return@collectLatest
+                        cancelPendingCall()
+                        if (link.draft?.start == DraftStart.VoiceChat) {
+                            openDefaultCall()
+                            return@collectLatest
                         }
-                        stored == null -> if (link.chooseTarget) _sharePicker.value = link.draft else newChat(link.draft)
-                        open != stored -> openSession(stored, link.title ?: getString(Res.string.app_chat_fallback_title), lastLook(stored, currentProfile()))
-                        // Usually the notification is for the chat left open: the reply came in while away.
-                        // It stays open, with the line placed from the last look.
-                        else -> (_route.value as? Route.Chat)?.let { route ->
-                            val readUpTo = lastLook(stored, route.target.profile)
-                            _route.value = Route.Chat(route.target.copy(readUpTo = readUpTo))
+                        val open = (_route.value as? Route.Chat)?.target?.storedSessionId
+                        val bot = link.bot
+                        val stored = link.storedSessionId
+                        when {
+                            bot != null -> {
+                                val readUpTo = stored?.let { lastLook(it, profile = bot) }
+                                if (current()) openBotLink(bot, link.title, stored, link.draft, readUpTo, current)
+                            }
+                            stored == null -> if (link.chooseTarget) _sharePicker.value = link.draft else newChat(link.draft)
+                            open != stored -> {
+                                val readUpTo = lastLook(stored, currentProfile())
+                                if (current()) openSession(stored, link.title ?: getString(Res.string.app_chat_fallback_title), readUpTo)
+                            }
+                            // Usually the notification is for the chat left open: the reply came in while away.
+                            // It stays open, with the line placed from the last look.
+                            else -> (_route.value as? Route.Chat)?.let { route ->
+                                val readUpTo = lastLook(stored, route.target.profile)
+                                if (current()) _route.value = Route.Chat(route.target.copy(readUpTo = readUpTo))
+                            }
                         }
+                    } finally {
+                        links.consume(link)
                     }
                 }
         }
@@ -423,6 +454,7 @@ class AppViewModel(
         cancelPendingCall()
         certs.clear()
         _route.value = Route.Chat(target)
+        links.cancel()
         return true
     }
 
@@ -503,6 +535,7 @@ class AppViewModel(
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
         _route.value = Route.Chat(ChatTarget(gateway, sessionId, title, profile = currentProfile(), readUpTo = readUpTo, draft = draft))
+        links.cancel()
     }
 
     /**
@@ -521,11 +554,13 @@ class AppViewModel(
             viewModelScope.launch {
                 val read = settings.settings.filterNotNull().first()
                 _route.value = Route.Chat(freshChat(gateway, profile, read).copy(draft = draft))
+                links.cancel()
             }
             return
         }
         val target = if (picked) newChatTarget(gateway, profile).copy(cwd = cwd) else freshChat(gateway, profile)
         _route.value = Route.Chat(target.copy(draft = draft))
+        links.cancel()
     }
 
     /**
@@ -539,6 +574,7 @@ class AppViewModel(
         if (target.cwd == cwd) return
         // The draft it opened with is in the composer already; given again, it would be put there twice.
         _route.value = Route.Chat(target.copy(cwd = cwd, draft = null))
+        links.cancel()
     }
 
     private fun rememberProject(gateway: SavedGateway, profile: String?, cwd: String?) {
@@ -589,9 +625,10 @@ class AppViewModel(
         _route.value = when {
             stored == null -> Route.Chat(newChatTarget(gateway, profile).copy(draft = chat.draft))
             // Already open: it stays as it is, draft and place and all.
-            open != null && open.storedSessionId == stored && open.profile == profile -> return true
+            open != null && open.storedSessionId == stored && open.profile == profile -> { links.cancel(); return true }
             else -> Route.Chat(ChatTarget(gateway, stored, chat.title, profile = profile))
         }
+        links.cancel()
         return true
     }
 
@@ -600,6 +637,7 @@ class AppViewModel(
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
         _route.value = Route.Chat(ChatTarget(gateway, storedSessionId, title, profile = bot.name))
+        links.cancel()
     }
 
     /** A new throwaway chat with [bot], apart from its permanent one. */
@@ -607,6 +645,7 @@ class AppViewModel(
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
         _route.value = Route.Chat(newChatTarget(gateway, bot.name))
+        links.cancel()
     }
 
     /**
@@ -617,6 +656,7 @@ class AppViewModel(
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
         _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot.name, bot.label).copy(readUpTo = readUpTo))
+        links.cancel()
     }
 
     /**
@@ -624,22 +664,27 @@ class AppViewModel(
      * opens at once and is then checked against the gateway; without one it's looked up first, safely.
      * [draft] (a share to the bot) goes into its composer, after what the user had typed there.
      */
-    private fun openBotLink(bot: String, label: String?, storedSessionId: String?, draft: ComposeDraft? = null, readUpTo: Double? = null) {
+    private suspend fun openBotLink(bot: String, label: String?, storedSessionId: String?, draft: ComposeDraft?, readUpTo: Double?, current: () -> Boolean) {
         val gateway = signedInGateway() ?: return
         val name = label?.takeIf { it.isNotBlank() } ?: Bot(name = bot).label
         if (storedSessionId != null) {
             _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot, name, draft).copy(readUpTo = readUpTo).also(::followBotChat))
             return
         }
-        viewModelScope.launch {
-            connection.state.first { it is ConnectionState.Connected }
-            val id = runCatching { botChats.open(Bot(name = bot)) }.getOrNull()
-            when {
-                id != null -> _route.value = Route.Chat(botChatTarget(gateway, id, bot, name, draft))
-                // A share to a bot that's gone (an old shortcut) isn't lost: it waits in a new chat instead,
-                // which says so, since a send from there goes to the profile's own assistant, not the bot.
-                draft != null -> newChat(draft.withNotice(getString(Res.string.app_share_bot_gone, name)))
-            }
+        connection.state.first { it is ConnectionState.Connected }
+        val id = try {
+            botChats.open(Bot(name = bot))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (!current()) return
+        when {
+            id != null -> _route.value = Route.Chat(botChatTarget(gateway, id, bot, name, draft))
+            // A share to a bot that's gone (an old shortcut) isn't lost: it waits in a new chat instead,
+            // which says so, since a send from there goes to the profile's own assistant, not the bot.
+            draft != null -> newChat(draft.withNotice(getString(Res.string.app_share_bot_gone, name)))
         }
     }
 
@@ -730,6 +775,7 @@ class AppViewModel(
 
     /** The user went somewhere themselves: a move to another gateway the app had begun on its own goes no further. */
     private fun userMoved() {
+        if (_route.value is Route.Chat) links.cancel()
         switching?.cancel()
     }
 

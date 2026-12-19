@@ -19,13 +19,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.reflect.KClass
 
 /**
  * Turns the open chat's state into Android notifications: the foreground [ChatService] (with its one quiet
  * line) while a turn runs, a heads-up for every question the agent asks, and the reply when a turn ends. Requests and
- * replies are only posted while the app is out of sight, and cleared when it comes back.
+ * replies are only posted while the app is out of sight, and cleared when their chat is viewed.
  *
  * Runs on the main thread, so its own starts and stops of the service and its notification can't race. Android's start of
  * the service can: [ChatServiceKeeper] never stops one that isn't in the foreground yet, which would be a crash.
@@ -48,6 +49,9 @@ class ChatNotifier(
     fun start() {
         liveUpdates.start(scope)
         scope.launch {
+            host.ownerVersion.drop(1).collect { notifications.cancelChatAttention() }
+        }
+        scope.launch {
             combine(host.session, settings.settings, outsideWork) { session, prefs, outside -> Triple(session, prefs?.keepsProcessUp == true, outside) }
                 .distinctUntilChanged()
                 .collectLatest { (session, stay, outside) ->
@@ -60,9 +64,6 @@ class ChatNotifier(
                     }
                 }
         }
-        scope.launch {
-            visibility.visible.collect { visible -> if (visible) notifications.cancelAttention() }
-        }
     }
 
     private suspend fun follow(session: ChatSession) = coroutineScope {
@@ -71,68 +72,60 @@ class ChatNotifier(
         // The chat when the turn now running began: what a finished reply is new against.
         var turnStart: ChatState? = null
         var shown: Shown? = null
-        try {
-            combine(session.state, visibility.visible, settings.settings, connection.state, outsideWork) { state, visible, stored, link, outside ->
-                Quad(state, visible, stored, link) to outside
-            }.collect { (quad, outside) ->
-                val (state, visible, stored, link) = quad
-                val prefs = stored ?: AppSettings()
+        combine(session.state, visibility.visible, settings.settings, connection.state, outsideWork) { state, visible, stored, link, outside ->
+            Quad(state, visible, stored, link) to outside
+        }.collect { (quad, outside) ->
+            val (state, visible, stored, link) = quad
+            val prefs = stored ?: AppSettings()
 
-                // Each change is a chance to start it: Android refuses while the app is in the background.
-                val wanted = state.running || prefs.keepsProcessUp || outside
-                if (wanted && !service.wanted) {
-                    service.hold()
-                    // The service shows the notification as it is when it starts.
-                    shown = Shown(link::class, prefs.pushAnywhere)
-                }
-                if (!wanted) service.release()
-                // Its line says only whether Herald is connected, so it changes with the link, never with a turn.
-                val now = Shown(link::class, prefs.pushAnywhere)
-                if (service.wanted && now != shown) {
-                    notifications.postOngoing(link, prefs.pushAnywhere)
-                    shown = now
-                }
-
-                // Only what was actually posted counts: a question that came in while Herald was in sight
-                // still needs its notification once Herald isn't. In sight, cancelAttention took them down.
-                if (visible) {
-                    notified.clear()
-                } else if (prefs.notifyRequests) {
-                    for (request in state.inputRequests) {
-                        if (request.id !in notified && notifications.postRequest(state.storedSessionId, state.title, request, prefs.ringsForAnswers, prefs.phoneRingsTalk)) {
-                            notified.add(request.id)
-                        }
-                    }
-                }
-                val open = state.inputRequests.mapTo(HashSet()) { it.id }
-                notified.filter { it !in open }.forEach {
-                    notified.remove(it)
-                    notifications.cancelRequest(it)
-                }
-
-                if (state.running && previous?.running != true) turnStart = state
-                val storedId = state.storedSessionId
-                if (storedId != null) {
-                    if (state.running && previous?.running == false) notifications.cancelReply(storedId)
-                    if (previous?.running == true && !state.running && !visible && prefs.notifyReplies) {
-                        val reply = state.newFinishedReply(turnStart, previous)
-                        if (reply != null && reply.outcome != TurnOutcome.Interrupted) {
-                            val failed = reply.outcome == TurnOutcome.Error
-                            val text = if (failed) reply.error ?: reply.text else reply.text
-                            // A bot's chat is the bot talking: its face and name, not "Bot Chat".
-                            val bot = bots.botWithChat(storedId)
-                            if (bot != null && !failed) {
-                                notifications.postBotMessage(bot, bots.picture(bot), storedId, text)
-                            } else {
-                                notifications.postReply(storedId, bot?.label ?: state.title, text, failed, ReplyOwner(session.gateway, session.profile))
-                            }
-                        }
-                    }
-                }
-                previous = state
+            // Each change is a chance to start it: Android refuses while the app is in the background.
+            val wanted = state.running || prefs.keepsProcessUp || outside
+            if (wanted && !service.wanted) {
+                service.hold()
+                // The service shows the notification as it is when it starts.
+                shown = Shown(link::class, prefs.pushAnywhere)
             }
-        } finally {
-            notified.forEach(notifications::cancelRequest)
+            if (!wanted) service.release()
+            // Its line says only whether Herald is connected, so it changes with the link, never with a turn.
+            val now = Shown(link::class, prefs.pushAnywhere)
+            if (service.wanted && now != shown) {
+                notifications.postOngoing(link, prefs.pushAnywhere)
+                shown = now
+            }
+
+            if (!visible && prefs.notifyRequests) {
+                for (request in state.inputRequests) {
+                    if (request.id !in notified && (notifications.hasRequest(request.id) || notifications.postRequest(state.storedSessionId, state.title, request, prefs.ringsForAnswers, prefs.phoneRingsTalk))) {
+                        notified.add(request.id)
+                    }
+                }
+            }
+            val open = state.inputRequests.mapTo(HashSet()) { it.id }
+            notified.filter { it !in open }.forEach {
+                notified.remove(it)
+                notifications.cancelRequest(it)
+            }
+
+            if (state.running && previous?.running != true) turnStart = state
+            val storedId = state.storedSessionId
+            if (storedId != null) {
+                if (state.running && previous?.running == false) notifications.cancelReply(storedId)
+                if (previous?.running == true && !state.running && !visible && prefs.notifyReplies) {
+                    val reply = state.newFinishedReply(turnStart, previous)
+                    if (reply != null && reply.outcome != TurnOutcome.Interrupted) {
+                        val failed = reply.outcome == TurnOutcome.Error
+                        val text = if (failed) reply.error ?: reply.text else reply.text
+                        // A bot's chat is the bot talking: its face and name, not "Bot Chat".
+                        val bot = bots.botWithChat(storedId)
+                        if (bot != null && !failed) {
+                            notifications.postBotMessage(bot, bots.picture(bot), storedId, text)
+                        } else {
+                            notifications.postReply(storedId, bot?.label ?: state.title, text, failed, ReplyOwner(session.gateway, session.profile))
+                        }
+                    }
+                }
+            }
+            previous = state
         }
     }
 

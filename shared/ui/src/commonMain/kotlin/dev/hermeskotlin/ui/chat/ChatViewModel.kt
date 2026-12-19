@@ -411,6 +411,9 @@ class ChatViewModel(
 
     private val session = MutableStateFlow<ChatSession?>(null)
     private val widgetSession = MutableStateFlow<Pair<ChatSession, ChatTarget>?>(null)
+
+    /** The session and exact route bound together, including a new chat whose stored id arrives later. */
+    val boundSession = widgetSession.asStateFlow()
     private var widgetCache: Pair<ChatSession, WidgetPreviewCache>? = null
 
     /** An external return uses the target actually bound to this source, including its draft and bot identity. */

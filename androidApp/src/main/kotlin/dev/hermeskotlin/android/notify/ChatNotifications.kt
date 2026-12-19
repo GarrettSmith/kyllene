@@ -429,6 +429,7 @@ class ChatNotifications(
         val rings = ring && !voiceOn() && !quietNow() && (request is InputRequest.Approval || request is InputRequest.Clarify) && synchronized(rang) { request.id !in rang }
         if (rings) return postCall(Ringing(request.id, storedSessionId, title, request, talk))
         val builder = base(CHANNEL_REQUESTS, storedSessionId, title)
+            .addExtras(android.os.Bundle().apply { putString(EXTRA_OPEN_SESSION, storedSessionId) })
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setSubText(title)
@@ -496,6 +497,8 @@ class ChatNotifications(
         }
         return post(request.id, REQUEST_ID, builder.build())
     }
+
+    fun hasRequest(id: String): Boolean = manager.activeNotifications.any { it.id == REQUEST_ID && it.tag == id }
 
     fun cancelRequest(id: String) {
         stopRinging(id)
@@ -785,7 +788,9 @@ class ChatNotifications(
                 .addExtras(Bundle().apply { putString(EXTRA_REPLY_TOKEN, token) })
             if (still == null) return builder.setStyle(NotificationCompat.BigTextStyle().bigText(preview)).build()
             return builder
-                .setStyle(NotificationCompat.BigPictureStyle().bigPicture(still).setSummaryText(preview).showBigPictureWhenCollapsed(true))
+                .setStyle(NotificationCompat.BigPictureStyle().bigPicture(still).setSummaryText(preview).also {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.showBigPictureWhenCollapsed(true)
+                })
                 // Filling in the picture isn't a second reply.
                 .setOnlyAlertOnce(true)
                 // A locked phone that hides private content shows that a reply came, never the picture.
@@ -1057,13 +1062,24 @@ class ChatNotifications(
     /** [postFailure] with one of the app's own lines. */
     fun postFailure(tag: String?, id: Int, message: Int) = postFailure(tag, id, str(message))
 
-    /** Everything except the ongoing notification, once the user is looking at the app. */
-    fun cancelAttention() {
-        unreadBotMessages.clear()
-        unreadRoomLines.clear()
+    /** Observe the settled UI route, not the chat briefly restored in ChatHost during navigation. */
+    suspend fun followViewedChat(visible: kotlinx.coroutines.flow.StateFlow<Boolean>, locked: kotlinx.coroutines.flow.StateFlow<Boolean>, chat: kotlinx.coroutines.flow.Flow<String?>) {
+        kotlinx.coroutines.flow.combine(visible, locked, chat) { front, covered, id -> id?.takeIf { front && !covered } }
+            .collect { it?.let(::cancelViewedChat) }
+    }
+
+    fun cancelViewedChat(storedSessionId: String) {
+        cancelReply(storedSessionId)
+        manager.activeNotifications.filter {
+            it.id == REQUEST_ID && it.notification.extras.getString(EXTRA_OPEN_SESSION) == storedSessionId
+        }.forEach { cancelRequest(it.tag) }
+    }
+
+    /** A gateway/profile switch or sign-out revokes the previous chat owner. */
+    fun cancelChatAttention() {
         synchronized(previews) { previews.values.toList().also { previews.clear() } }.forEach(Job::cancel)
-        // A call stays: Herald starting behind its full screen isn't the user looking ([hangUp] is).
-        manager.activeNotifications.filter { it.id != WORKING_ID && it.id != VOICE_ID && it.id != READ_ALOUD_ID && it.id != CALL_ID }.forEach { manager.cancel(it.tag, it.id) }
+        manager.activeNotifications.filter { it.id == REPLY_ID || it.id == REQUEST_ID }
+            .forEach { manager.cancel(it.tag, it.id) }
     }
 
     /** Herald is in front: every call ringing is answered by looking, and posts no notification later. */

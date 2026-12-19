@@ -64,6 +64,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -92,6 +96,8 @@ class AppViewModelTest {
     private val work = SavedGateway("https://hermes.work.example")
 
     private val links = ChatLinks()
+    private val boundNotifications = MutableStateFlow<Pair<dev.hermeskotlin.core.chat.ChatSession, ChatTarget>?>(null)
+    private lateinit var notificationChat: StateFlow<String?>
     private lateinit var chatHost: ChatHost
     private lateinit var lastConnection: GatewayConnection
     private var botTransport: BotTransport? = null
@@ -193,7 +199,9 @@ class AppViewModelTest {
         chatHost = host
         callSettings = callStore ?: SettingsStore(store, backgroundScope)
         val push = PushSetup(PushApi(connection), NoPushKeys, connection, gateways, SettingsStore(store, backgroundScope), backgroundScope) { "Test" }
-        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, backups = backups, failover = failover, certs = certs)
+        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, backups = backups, failover = failover, certs = certs).also {
+            notificationChat = it.notificationChat(boundNotifications).stateIn(backgroundScope, SharingStarted.Eagerly, null)
+        }
     }
 
     private val seen = SeenStore(store) { 1_000.0 }
@@ -412,14 +420,26 @@ class AppViewModelTest {
         assertEquals(DraftStart.Dictation, dictation.start)
     }
 
-    private class BotTransport : dev.hermeskotlin.core.rpc.RpcTransport {
+    private class BotTransport(private val gate: CompletableDeferred<Unit>? = null) : dev.hermeskotlin.core.rpc.RpcTransport {
+        private var created = 0
         private val frames = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         override val incoming = kotlinx.coroutines.flow.flow { for (frame in frames) emit(frame) }
         suspend fun ready() = frames.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":true}}}""")
         override suspend fun send(text: String) {
             val request = dev.hermeskotlin.core.network.HermesJson.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
-            check(request["method"].toString() == "\"profiles.list\"")
-            frames.send("""{"jsonrpc":"2.0","id":${request["id"]},"result":{"profiles":[{"name":"sample_bot","display_name":"Sample bot","ui_meta":{"hermes-bots":{"title":"Personal assistant"}},"canonical_session":{"id":"old","resolved_id":"s1"}}]}}""")
+            val result = when (request["method"].toString()) {
+                "\"profiles.list\"" -> {
+                    gate?.await()
+                    """{"profiles":[{"name":"sample_bot","display_name":"Sample bot","ui_meta":{"hermes-bots":{"title":"Personal assistant"}},"canonical_session":{"id":"old","resolved_id":"s1"}}]}"""
+                }
+                "\"session.create\"" -> {
+                    created++
+                    """{"session_id":"runtime-$created","stored_session_id":"created-$created","message_count":0,"messages":[],"info":{}}"""
+                }
+                "\"prompt.submit\"" -> """{"status":"streaming"}"""
+                else -> error("Unexpected RPC: ${request["method"]}")
+            }
+            frames.send("""{"jsonrpc":"2.0","id":${request["id"]},"result":$result}""")
         }
         override suspend fun close(code: Short, reason: String) = Unit
     }
@@ -929,9 +949,99 @@ class AppViewModelTest {
         pushSeenGate = gate
         links.openOwnedBot("worker", "Worker", "push-session", current = { owned })
         assertSame(before, app.route.value)
+        assertNotNull(links.pending.value)
+        assertNull(notificationChat.value)
         owned = false
         gate.complete(Unit)
         assertSame(before, app.route.value)
+        assertNull(links.pending.value)
+    }
+
+    @Test
+    fun aNewChatUsesItsAcquiredStoredIdWithoutBorrowingThePreviousSession() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        botTransport = BotTransport()
+        botTransport!!.ready()
+        val app = viewModel()
+        runCurrent()
+        val firstTarget = assertIs<Route.Chat>(app.route.value).target
+        val first = chatHost.open(home.gatewayUrl, null, "First", firstTarget.profile)
+        boundNotifications.value = first to firstTarget
+        runCurrent()
+        backgroundScope.launch { first.send("First prompt") }
+        runCurrent()
+        assertEquals("created-1", first.state.value.storedSessionId)
+        assertNull(firstTarget.storedSessionId)
+        assertEquals("created-1", notificationChat.value)
+
+        val gate = CompletableDeferred<Unit>()
+        pushSeenGate = gate
+        links.open("notification-target", "Notification")
+        assertNull(app.notificationChatId(boundNotifications)) // The UI must not use its previously collected id.
+        runCurrent()
+        assertNull(notificationChat.value)
+        app.newChat()
+        val secondTarget = assertIs<Route.Chat>(app.route.value).target
+        gate.complete(Unit)
+        runCurrent()
+        assertNull(notificationChat.value) // The old host session is still present.
+        val second = chatHost.open(home.gatewayUrl, null, "Second", secondTarget.profile)
+        runCurrent()
+        assertNull(notificationChat.value) // The old binding must not stand in for the new session.
+        boundNotifications.value = second to secondTarget
+        runCurrent()
+        assertNull(notificationChat.value)
+        backgroundScope.launch { second.send("Second prompt") }
+        runCurrent()
+        assertEquals("created-2", second.state.value.storedSessionId)
+        assertEquals("created-2", notificationChat.value)
+    }
+
+    @Test
+    fun explicitChatNavigationSupersedesANotificationStillReadingItsLastSeenState() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        app.awaitChat(home)
+        val gate = CompletableDeferred<Unit>()
+        pushSeenGate = gate
+        links.open("notification-chat", "Notification")
+        app.openSession("chosen-chat", "Chosen")
+        assertNull(links.pending.value)
+        gate.complete(Unit)
+        assertEquals("chosen-chat", assertIs<Route.Chat>(app.route.value).target.storedSessionId)
+        runCurrent()
+        assertEquals("chosen-chat", notificationChat.value)
+    }
+
+    @Test
+    fun aFailedBotNotificationLookupReleasesNavigationAndAcceptsTheNextLink() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        val gate = CompletableDeferred<Unit>()
+        botTransport = BotTransport(gate)
+        botTransport!!.ready()
+        val app = viewModel()
+        runCurrent()
+        app.openSession("source-chat", "Source")
+        runCurrent()
+        val before = app.route.value
+        links.openBot("removed", "Removed")
+        runCurrent()
+        assertNotNull(links.pending.value)
+        assertNull(notificationChat.value)
+        gate.complete(Unit)
+        runCurrent()
+        assertNull(links.pending.value)
+        assertEquals(before, app.route.value)
+        assertEquals("source-chat", notificationChat.value)
+        links.open("next-chat", "Next")
+        runCurrent()
+        assertEquals("next-chat", assertIs<Route.Chat>(app.route.value).target.storedSessionId)
+        assertEquals("next-chat", notificationChat.value)
         assertNull(links.pending.value)
     }
 

@@ -62,43 +62,25 @@ class WatchNotifier(
         scope.launch {
             // Only what was actually posted counts, as in ChatNotifier.
             val notified = mutableSetOf<String>()
-            // Posted, then taken down as Kyllene came into sight: the user is here and has seen them, so they aren't
-            // posted again while Kyllene stays in sight, even with notifications for other chats on.
-            val takenDown = mutableSetOf<String>()
-            var wasVisible = visibility.visible.value
             combine(watcher.chats, visibility.visible, settings.settings) { chats, visible, prefs -> Triple(chats, visible, prefs ?: AppSettings()) }
                 .collect { (chats, visible, prefs) ->
-                    // Coming into sight, ChatNotifier takes every notification down. What this kept as posted is gone
-                    // from the shade, so it's forgotten too: requests still waiting are posted again on leaving Kyllene.
-                    // Not now: ChatNotifier's clearing may run after, and take them down.
-                    val cameIntoSight = visible && !wasVisible
-                    wasVisible = visible
-                    if (cameIntoSight) {
-                        takenDown += notified
-                        notified.clear()
-                        return@collect
-                    }
-                    if (!visible) takenDown.clear()
                     val open = openChat()
                     val side = host.sideChats.value
                     val waiting = chats.values.filter { it.storedId != open && it.storedId !in side && bots.botWithChat(it.storedId) == null }
-                    if (visible && !prefs.notifyOtherChatsInApp) {
-                        // Coming into sight, ChatNotifier took them down already; the setting turned off in sight,
-                        // they'd stay in the shade for good, forgotten here, so they go now either way.
-                        notified.forEach(notifications::cancelRequest)
-                        notified.clear()
-                    } else if (prefs.notifyRequests) {
+                    // Adopt existing alerts even when preferences forbid posting new ones.
+                    chats.values.forEach { chat ->
+                        chat.requests.filter { notifications.hasRequest(it.id) }.forEach { notified.add(it.id) }
+                    }
+                    if ((!visible || prefs.notifyOtherChatsInApp) && prefs.notifyRequests) {
                         for (chat in waiting) {
                             for (request in chat.requests) {
-                                if (request.id in takenDown) continue
-                                if (request.id !in notified && notifications.postRequest(chat.storedId, chat.title.ifBlank { null }, request, prefs.ringsForAnswers, prefs.phoneRingsTalk)) notified.add(request.id)
+                                if (request.id !in notified && (notifications.hasRequest(request.id) || notifications.postRequest(chat.storedId, chat.title.ifBlank { null }, request, prefs.ringsForAnswers, prefs.phoneRingsTalk))) notified.add(request.id)
                             }
                         }
                     }
                     // Answered (here or elsewhere), withdrawn, or the turn is over: its notification goes.
-                    val stillOpen = waiting.flatMapTo(HashSet()) { chat -> chat.requests.map { it.id } }
-                    // Every chat's, the open one's too: opening that chat and leaving it again doesn't make one new.
-                    takenDown.retainAll(chats.values.flatMapTo(HashSet()) { chat -> chat.requests.map { it.id } })
+                    // Opening a chat is not an answer; only resolved or withdrawn requests go.
+                    val stillOpen = chats.values.flatMapTo(HashSet()) { chat -> chat.requests.map { it.id } }
                     notified.filter { it !in stillOpen }.forEach {
                         notified.remove(it)
                         notifications.cancelRequest(it)
