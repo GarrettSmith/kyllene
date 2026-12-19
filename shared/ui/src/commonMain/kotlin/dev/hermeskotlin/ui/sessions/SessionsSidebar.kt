@@ -528,13 +528,11 @@ fun SessionsSidebar(
 
     // The pages open beside a docked sidebar on the desktop, where it stays the list: any one opened puts the last away.
     fun closePages() {
+        // Both scheduled views can change a bot's routines.
+        if (scheduledOpen || routinesOf != null) bots.refreshRoutines()
         scheduledOpen = false
         inboxOpen = false
-        if (routinesOf != null) {
-            routinesOf = null
-            // What was fixed there shows on the roster at once.
-            bots.refreshRoutines()
-        }
+        routinesOf = null
         capabilitiesOpen = false
         configOpen = false
         pluginsOpen = false
@@ -762,7 +760,7 @@ fun SessionsSidebar(
             RowMenuItem(openInWindowWord, Lucide.AppWindow) { popOut(s) }.takeIf { !s.archived },
             RowMenuItem(selectWord, Lucide.ListChecks) { selection = selection.start(s.id) },
             RowMenuItem(if (s.pinned) unpinWord else pinWord, if (s.pinned) Lucide.PinOff else Lucide.Pin) { viewModel.togglePinned(s) }
-                .takeIf { !s.archived },
+                .takeIf { canTogglePinned(s) },
             readMarkOf(s)?.let { unread ->
                 RowMenuItem(if (unread) markUnreadWord else markReadWord, if (unread) Lucide.CircleDot else Lucide.Check) {
                     viewModel.setUnread(s, unread)
@@ -1038,6 +1036,7 @@ fun SessionsSidebar(
                             },
                             onRetry = bots::refresh,
                             onDismissNotice = bots::dismissNotice,
+                            onDismissRoutine = { bots.dismissRoutineFailure(gateway.gatewayUrl, it) },
                             troubles = troubles,
                             failingRoutines = failingRoutines,
                             needsYou = needsYou,

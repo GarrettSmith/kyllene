@@ -293,7 +293,9 @@ class AppViewModel(
             _route.collect { route -> backupOffers.gatewayChanged((route as? Route.Chat)?.gateway?.gatewayUrl) }
         }
         viewModelScope.launch {
-            _route.collect { cancelPendingCall() }
+            _route.collect {
+                if (_openingCall.value || _callError.value != null) cancelPendingCall()
+            }
         }
         // A tapped notification names its chat; open it once signed in (it waits through Loading).
         viewModelScope.launch {
@@ -572,6 +574,7 @@ class AppViewModel(
         if (target.storedSessionId != null || target.bot != null || !unstarted()) return
         rememberProject(target.gateway, target.profile, cwd)
         if (target.cwd == cwd) return
+        cancelPendingCall()
         // The draft it opened with is in the composer already; given again, it would be put there twice.
         _route.value = Route.Chat(target.copy(cwd = cwd, draft = null))
         links.cancel()
@@ -672,6 +675,7 @@ class AppViewModel(
             return
         }
         connection.state.first { it is ConnectionState.Connected }
+        if (!current()) return
         val id = try {
             botChats.open(Bot(name = bot))
         } catch (e: CancellationException) {
