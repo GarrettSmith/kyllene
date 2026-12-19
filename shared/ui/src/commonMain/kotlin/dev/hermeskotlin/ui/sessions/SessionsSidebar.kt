@@ -869,7 +869,7 @@ fun SessionsSidebar(
                 onSessionExpired = onSessionExpired,
                 onOpenPlugin = onOpenPlugin,
             )
-            subscriptionUsageOpen -> SubscriptionUsagePage(gateway, profile, visible = pageVisible, onBack = { subscriptionUsageOpen = false })
+            subscriptionUsageOpen -> SubscriptionUsagePage(gateway, profile, visible = pageVisible, onBack = ::backFromPage)
             insightsOpen -> InsightsPage(
                 gateway = gateway,
                 profile = profile,
@@ -895,7 +895,7 @@ fun SessionsSidebar(
             stringResource(navLabel(page)),
             stringResource(hubSubtitle(page)),
             badge = inboxUnread.takeIf { page == SidebarPage.Inbox } ?: 0,
-            selected = pageInMain && page.name.lowercase() == pageKey,
+            selected = pageInMain && (if (page == SidebarPage.SubscriptionUsage) subscriptionUsageOpen else page.name.lowercase() == pageKey),
         ) {
             closePages()
             when (page) {
